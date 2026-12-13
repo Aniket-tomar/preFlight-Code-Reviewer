@@ -1,0 +1,190 @@
+"""Typer CLI entrypoint for Preflight."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from preflight.ingest import IngestError, ingest_target
+from preflight.live_probe import generate_verification_token
+from preflight.models import ScanConfig, ScanReport, Severity
+from preflight.pipeline import run_live_only, run_scan
+from preflight.repo_map import build_repo_map
+from preflight.report import write_report_bundle
+
+app = typer.Typer(
+    name="preflight",
+    help="Preflight: Code-to-Live Pre-Ship Auditor (Repo Map + Static/LLM Audit + Authorized Live Prober).",
+    no_args_is_help=True,
+)
+console = Console()
+
+
+def _print_summary(report: ScanReport, paths: dict[str, Path]) -> None:
+    color = {
+        "READY": "green",
+        "NEEDS_FIXES": "yellow",
+        "NOT_READY": "red",
+    }.get(report.verdict.value, "white")
+
+    console.print(
+        Panel(
+            f"[bold {color}]Score: {report.overall_score}/100  |  Verdict: {report.verdict.value}[/bold {color}]\n"
+            f"Target: {report.target} ({report.source_type.value})\n"
+            f"Files: {report.repo_map.total_files} | Routes: {len(report.repo_map.discovered_routes)} | "
+            f"LLM: {report.llm_used} | Time: {report.duration_seconds:.2f}s",
+            title="Preflight Pre-Ship Summary",
+        )
+    )
+
+    table = Table(title="Category Scores")
+    table.add_column("Category", style="cyan")
+    table.add_column("Score", justify="right")
+    table.add_column("Critical", justify="right", style="red")
+    table.add_column("High", justify="right", style="yellow")
+    table.add_column("Medium", justify="right")
+    table.add_column("Low", justify="right")
+
+    for cs in report.category_scores:
+        c = cs.finding_counts
+        table.add_row(
+            cs.category.value,
+            f"{cs.score}/100",
+            str(c.get("critical", 0)),
+            str(c.get("high", 0)),
+            str(c.get("medium", 0)),
+            str(c.get("low", 0)),
+        )
+    console.print(table)
+
+    if report.live_probe:
+        lp = report.live_probe
+        status_style = "green" if lp.verified else "red"
+        console.print(
+            f"\n[bold]Live Verification ([{status_style}]{'VERIFIED' if lp.verified else 'BLOCKED'}[/{status_style}]):[/bold] {lp.status_note}"
+        )
+
+    active = [f for f in report.findings if not f.false_positive]
+    top_findings = sorted(
+        active,
+        key=lambda f: (
+            {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}[f.severity],
+            f.file,
+        ),
+    )[:8]
+    if top_findings:
+        console.print("\n[bold]Top Findings:[/bold]")
+        for f in top_findings:
+            console.print(f"  - [{f.severity.value.upper()}] {f.title} ({f.file}:{f.line_start})")
+
+    console.print("\n[bold]Generated Reports:[/bold]")
+    for k, p in paths.items():
+        console.print(f"  - {k}: {p}")
+
+
+@app.command()
+def scan(
+    target: str = typer.Argument(..., help="Local folder path, .zip archive, or https://github.com/<owner>/<repo> URL"),
+    context: str = typer.Option("", "--context", "-c", help="What this project is meant to do (helps detect intent mismatches)"),
+    live_url: str = typer.Option("", "--live-url", help="Optional deployed/staging URL for authorized Code-to-Live verification"),
+    verify_token: str = typer.Option("", "--verify-token", help="Ownership verification token if using a custom token"),
+    allow_localhost: bool = typer.Option(False, "--allow-localhost", help="Explicitly permit live probing on localhost / 127.0.0.1"),
+    llm: str = typer.Option("auto", "--llm", help="LLM provider: auto, gemini, openai, ollama, or none"),
+    model: str = typer.Option("", "--model", help="Override LLM model ID"),
+    no_external_tools: bool = typer.Option(False, "--no-external-tools", help="Skip external binaries (semgrep, gitleaks, bandit, pip-audit)"),
+    output_dir: Path = typer.Option(Path("preflight-report"), "--output-dir", "-o", help="Directory to write report artifacts"),
+    fail_under: Optional[int] = typer.Option(None, "--fail-under", help="Exit with code 1 if overall score is below this threshold"),
+) -> None:
+    """Run a full Pre-Ship Audit (Functional Repo Map + Security/Vibe Checks + optional LLM + optional Live Probe)."""
+    config = ScanConfig(
+        target=target,
+        context_text=context,
+        live_url=live_url,
+        verify_token=verify_token,
+        allow_localhost=allow_localhost,
+        llm_provider=llm,  # type: ignore[arg-type]
+        llm_model=model,
+        run_external_tools=not no_external_tools,
+    )
+    try:
+        report = run_scan(config)
+    except (IngestError, ValueError) as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    paths = write_report_bundle(report, output_dir)
+    _print_summary(report, paths)
+
+    if fail_under is not None and report.overall_score < fail_under:
+        console.print(f"[red]Gate failed: score {report.overall_score} < {fail_under}[/red]")
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def docs(
+    target: str = typer.Argument(..., help="Local folder, .zip, or GitHub URL"),
+    output: Path = typer.Option(Path("ARCHITECTURE.md"), "--output", "-o", help="Output markdown file path"),
+) -> None:
+    """Generate a functional architecture map grouping similar-working files and discovered routes."""
+    try:
+        with ingest_target(target) as ws:
+            repo_map = build_repo_map(ws.root, ws.files, ws.all_relative_paths, skipped_files=ws.skipped_files)
+    except IngestError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(repo_map.architecture_overview, encoding="utf-8")
+    console.print(f"[green]Generated functional architecture doc:[/green] {output}")
+
+
+@app.command("verify-token")
+def verify_token_cmd(
+    url: str = typer.Argument(..., help="Target deployed/staging URL (e.g. https://staging.myapp.com)"),
+) -> None:
+    """Generate an ownership verification token before running authorized live probes."""
+    try:
+        host, token = generate_verification_token(url)
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    console.print(
+        Panel(
+            f"[bold]Host:[/bold] {host}\n"
+            f"[bold]Token:[/bold] {token}\n\n"
+            f"Prove ownership using EITHER method before running `--live-url`:\n"
+            f"  1. DNS TXT record at `_preflight-verify.{host}` with value `{token}`\n"
+            f"  2. Serve `{token}` as plain text at `https://{host}/.well-known/preflight-verify.txt`",
+            title="Preflight Domain Ownership Verification",
+        )
+    )
+
+
+@app.command()
+def live(
+    url: str = typer.Argument(..., help="Authorized staging/deployed URL to verify"),
+    verify_token: str = typer.Option("", "--verify-token", help="Custom expected verification token"),
+    allow_localhost: bool = typer.Option(False, "--allow-localhost", help="Allow probing localhost / 127.0.0.1"),
+    output_dir: Path = typer.Option(Path("preflight-report"), "--output-dir", "-o", help="Directory to write report artifacts"),
+) -> None:
+    """Run safe, authorized, read-only live security checks against a verified URL."""
+    try:
+        report = run_live_only(url, verify_token=verify_token, allow_localhost=allow_localhost)
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    paths = write_report_bundle(report, output_dir)
+    _print_summary(report, paths)
+    if report.live_probe and not report.live_probe.verified:
+        raise typer.Exit(code=2)
+
+
+if __name__ == "__main__":
+    app()

@@ -2,7 +2,8 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
-preflight-report/
+*-report/
+.preflight-data/
 dist/
 build/
 *.egg-info/

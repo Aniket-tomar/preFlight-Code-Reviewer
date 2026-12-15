@@ -146,8 +146,10 @@ class ScanConfig(BaseModel):
     live_url: str = ""
     verify_token: str = ""
     allow_localhost: bool = False
-    llm_provider: Literal["auto", "gemini", "openai", "ollama", "none"] = "auto"
+    llm_provider: Literal["auto", "gemini", "openrouter", "openai", "ollama", "none"] = "auto"
     llm_model: str = ""
+    llm_api_key: str = Field(default="", exclude=True)
+    github_token: str = Field(default="", exclude=True)
     run_external_tools: bool = True
     max_files: int = 500
     max_file_bytes: int = 512_000
@@ -169,3 +171,4 @@ class ScanReport(BaseModel):
     tools_used: list[str] = Field(default_factory=list)
     llm_used: str = "none"
     duration_seconds: float = 0.0
+    context_index: dict[str, dict] = Field(default_factory=dict, exclude=True)

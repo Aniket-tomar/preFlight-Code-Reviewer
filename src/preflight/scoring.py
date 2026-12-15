@@ -71,10 +71,13 @@ def compute_scores(
     overall = round(weighted_sum / total_weight) if total_weight > 0 else 100
 
     has_critical = any(f.severity == Severity.CRITICAL for f in active)
+    high_count = sum(1 for f in active if f.severity == Severity.HIGH)
     if has_critical and overall > 69:
         overall = 69
+    elif high_count >= 1 and overall > 82:
+        overall = 82
 
-    if overall >= 85 and not has_critical:
+    if overall >= 85 and not has_critical and high_count == 0:
         verdict = ReadinessVerdict.READY
     elif overall >= 60 and not has_critical:
         verdict = ReadinessVerdict.NEEDS_FIXES

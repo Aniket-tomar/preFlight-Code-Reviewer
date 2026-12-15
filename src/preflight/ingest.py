@@ -171,7 +171,7 @@ def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
         inner.rmdir()
 
 
-def _safe_clone_github(url: str, dest_dir: Path) -> None:
+def _safe_clone_github(url: str, dest_dir: Path, github_token: str = "") -> None:
     # Validate strict GitHub URL shape
     if not re.match(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(\.git)?/?$", url):
         raise IngestError(f"Only standard https://github.com/<owner>/<repo> URLs are supported: {url}")
@@ -180,7 +180,7 @@ def _safe_clone_github(url: str, dest_dir: Path) -> None:
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
 
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    token = (github_token or os.environ.get("GITHUB_TOKEN", "")).strip()
     if token:
         # Pass via GIT_CONFIG_COUNT / header instead of embedding in URL logs
         env["GIT_CONFIG_COUNT"] = "1"
@@ -269,6 +269,7 @@ def ingest_target(
     target: str,
     max_files: int = 500,
     max_file_bytes: int = 512_000,
+    github_token: str = "",
 ) -> Iterator[IngestedWorkspace]:
     """Ingest a local directory, zip archive, or GitHub URL safely without executing code."""
     source_type = detect_source_type(target)
@@ -283,7 +284,7 @@ def ingest_target(
             if source_type == SourceType.ZIP:
                 _safe_extract_zip(Path(target).resolve(), root)
             elif source_type == SourceType.GITHUB:
-                _safe_clone_github(target, root)
+                _safe_clone_github(target, root, github_token=github_token)
 
         files, all_rel_paths, skipped = collect_files(
             root, max_files=max_files, max_file_bytes=max_file_bytes

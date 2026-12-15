@@ -48,12 +48,13 @@ def run_all_checks(
     run_external_tools: bool = True,
 ) -> tuple[list[Finding], list[str]]:
     from preflight.checks.code_security import run_code_security_checks
+    from preflight.checks.deep_security import run_deep_security_checks
     from preflight.checks.dependencies import run_dependency_checks
     from preflight.checks.secrets import run_secret_checks
     from preflight.checks.vibe_prod import run_vibe_prod_checks
 
     findings: list[Finding] = []
-    tools_used: list[str] = ["preflight-ast-rules", "preflight-secrets", "preflight-vibe-prod"]
+    tools_used: list[str] = ["preflight-ast-rules", "preflight-deep-sast", "preflight-secrets", "preflight-vibe-prod"]
 
     sec_findings, sec_tools = run_secret_checks(root, files, run_external_tools=run_external_tools)
     findings.extend(sec_findings)
@@ -62,6 +63,8 @@ def run_all_checks(
     code_findings, code_tools = run_code_security_checks(root, files, run_external_tools=run_external_tools)
     findings.extend(code_findings)
     tools_used.extend(code_tools)
+
+    findings.extend(run_deep_security_checks(root, files))
 
     vibe_findings = run_vibe_prod_checks(root, files, repo_map)
     findings.extend(vibe_findings)

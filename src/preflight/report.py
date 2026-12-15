@@ -4,9 +4,39 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from pathlib import Path
+from urllib.parse import urlparse
 
 from preflight.models import ScanReport, Severity
+
+
+def extract_repo_name(target: str) -> str:
+    """Derive a filesystem-safe repository or site name from a path, zip, or URL."""
+    raw = target.strip()
+    if raw.startswith(("http://", "https://")):
+        parsed = urlparse(raw)
+        parts = [p for p in parsed.path.split("/") if p]
+        if "github.com" in (parsed.hostname or "").lower() and len(parts) >= 2:
+            name = parts[1]
+            if name.endswith(".git"):
+                name = name[:-4]
+        elif parts:
+            name = parts[-1]
+        else:
+            name = parsed.hostname or "site"
+    else:
+        p = Path(raw).resolve()
+        name = p.stem if p.suffix.lower() == ".zip" else p.name
+
+    sanitized = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.")
+    return sanitized or "repo"
+
+
+def default_report_dir(target: str, base_dir: Path | None = None) -> Path:
+    """Return `<base_dir>/<repo-name>-report` for isolated per-repo reports."""
+    folder = f"{extract_repo_name(target)}-report"
+    return (base_dir / folder) if base_dir else Path(folder)
 
 SEV_ORDER = {
     Severity.CRITICAL: 0,
@@ -252,21 +282,32 @@ function filterSev(sev) {{
 </html>"""
 
 
-def write_report_bundle(report: ScanReport, output_dir: Path) -> dict[str, Path]:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    json_path = output_dir / "report.json"
-    md_path = output_dir / "REPORT.md"
-    arch_path = output_dir / "ARCHITECTURE.md"
-    html_path = output_dir / "report.html"
+def write_report_bundle(report: ScanReport, output_dir: Path | None = None) -> dict[str, Path]:
+    resolved_dir = output_dir if output_dir is not None else default_report_dir(report.target)
+    resolved_dir.mkdir(parents=True, exist_ok=True)
+    json_path = resolved_dir / "report.json"
+    md_path = resolved_dir / "REPORT.md"
+    arch_path = resolved_dir / "ARCHITECTURE.md"
+    html_path = resolved_dir / "report.html"
+    pdf_path = resolved_dir / "REPORT.pdf"
 
     json_path.write_text(json.dumps(report.model_dump(mode="json"), indent=2), encoding="utf-8")
     md_path.write_text(render_markdown_report(report), encoding="utf-8")
     arch_path.write_text(report.repo_map.architecture_overview, encoding="utf-8")
     html_path.write_text(render_html_report(report), encoding="utf-8")
+    from preflight.pdf_report import write_pdf_report
+    write_pdf_report(report, pdf_path)
 
-    return {
+    paths = {
         "json": json_path,
         "markdown": md_path,
         "architecture": arch_path,
         "html": html_path,
+        "pdf": pdf_path,
     }
+    if report.context_index:
+        ctx_path = resolved_dir / "context_index.json"
+        ctx_path.write_text(json.dumps(report.context_index, indent=2), encoding="utf-8")
+        paths["context_index"] = ctx_path
+
+    return paths

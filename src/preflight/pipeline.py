@@ -9,7 +9,7 @@ from preflight.checks import dedupe_findings, run_all_checks
 from preflight.ingest import ingest_target
 from preflight.live_probe import run_live_probes
 from preflight.llm import (
-    resolve_llm_target,
+    build_chat_model,
     review_architecture_and_intent,
     triage_findings,
 )
@@ -19,6 +19,7 @@ from preflight.models import (
     ScanReport,
     SourceType,
 )
+from preflight.qa import build_context_index
 from preflight.repo_map import build_repo_map
 from preflight.scoring import compute_scores
 
@@ -31,6 +32,7 @@ def run_scan(config: ScanConfig) -> ScanReport:
         config.target,
         max_files=config.max_files,
         max_file_bytes=config.max_file_bytes,
+        github_token=config.github_token,
     ) as ws:
         repo_map = build_repo_map(
             ws.root,
@@ -46,12 +48,18 @@ def run_scan(config: ScanConfig) -> ScanReport:
         )
 
         llm_used = "none"
-        llm_target = resolve_llm_target(config.llm_provider, config.llm_model)
-        if llm_target:
-            llm_used = f"{llm_target.provider}:{llm_target.model}"
-            findings = triage_findings(llm_target, ws.root, findings)
+        resolved = build_chat_model(
+            config.llm_provider,
+            config.llm_model,
+            api_key=config.llm_api_key,
+        )
+        if resolved:
+            llm_config, chat_model = resolved
+            llm_used = f"langchain:{llm_config.provider}:{llm_config.model}"
+            findings = triage_findings(chat_model, ws.root, findings)
             summary, arch_findings = review_architecture_and_intent(
-                llm_target,
+                chat_model,
+                llm_config,
                 ws.root,
                 repo_map,
                 context_text=config.context_text,
@@ -80,6 +88,7 @@ def run_scan(config: ScanConfig) -> ScanReport:
             findings,
             live_probe=live_summary,
         )
+        context_index = build_context_index(ws.root, ws.files, repo_map)
 
         return ScanReport(
             scan_id=scan_id,
@@ -96,6 +105,7 @@ def run_scan(config: ScanConfig) -> ScanReport:
             tools_used=tools_used,
             llm_used=llm_used,
             duration_seconds=round(time.perf_counter() - started, 3),
+            context_index=context_index,
         )
 
 

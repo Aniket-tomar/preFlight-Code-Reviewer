@@ -5,7 +5,7 @@ Preflight is a **Code-to-Live Pre-Ship Auditor** designed to turn AI-generated (
 
 Unlike a generic AI chat prompt ("find bugs in my code"):
 1. **Understand (Functional Repo Map):** Groups files by subsystem/capability (Auth, API Routes, Database, Config/Infra, Frontend, Core Logic), extracts symbols and routes deterministically via AST/parsers, and generates `ARCHITECTURE.md`.
-2. **Verify Code (Deterministic First, LLM Second):** Runs real static rules, secret scanners, dependency audits, and "works locally, fails in prod" checks first. An optional BYOK LLM (Gemini / OpenAI / Ollama) triages findings, spots cross-file logic mismatches against user `--context`, and writes fixes.
+2. **Verify Code (Deterministic First, LLM Second):** Runs real static rules, secret scanners, dependency audits, and "works locally, fails in prod" checks first. An optional BYOK **LangChain** reasoning layer (Gemini / OpenAI / Ollama) triages findings, spots cross-file logic mismatches against user `--context`, and writes fixes. Every scan writes into an isolated `<repo-name>-report/` directory.
 3. **Verify Live Deployment (Authorized Grey-Box Prober):** Uses the routes discovered from the codebase to run safe, read-only probes against a staging/deployed URL — **strictly gated by domain ownership verification** (DNS TXT or `/.well-known/preflight-verify.txt`) or explicit `--allow-localhost`.
 
 ## Architecture Rules (Keep Complexity Linear)

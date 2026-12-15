@@ -224,6 +224,35 @@ def run_live_probes(
                         source="live_probe",
                     )
                 )
+
+            # Live Set-Cookie security flag inspection
+            set_cookies = root_resp.headers.get_list("set-cookie")
+            for cookie_hdr in set_cookies:
+                low_cookie = cookie_hdr.lower()
+                missing_flags = []
+                if "httponly" not in low_cookie:
+                    missing_flags.append("HttpOnly")
+                if base_url.startswith("https://") and "secure" not in low_cookie:
+                    missing_flags.append("Secure")
+                if "samesite" not in low_cookie:
+                    missing_flags.append("SameSite")
+                if missing_flags:
+                    cookie_name = cookie_hdr.split("=", 1)[0].strip()
+                    findings.append(
+                        Finding(
+                            id=make_finding_id(f"LIVE-COOKIE-{cookie_name}", base_url, 1),
+                            category=Category.LIVE_SECURITY,
+                            severity=Severity.MEDIUM,
+                            file=base_url,
+                            rule="LIVE-INSECURE-COOKIE",
+                            title=f"Live Cookie `{cookie_name}` Missing Security Flags ({', '.join(missing_flags)})",
+                            message="Live `Set-Cookie` header omits recommended flags against XSS/CSRF/interception.",
+                            fix_suggestion=f"Set {', '.join(missing_flags)} on cookie `{cookie_name}`.",
+                            source="live_probe",
+                            evidence=cookie_hdr[:140],
+                        )
+                    )
+                    break
         except httpx.HTTPError as exc:
             return [], LiveProbeSummary(
                 target_url=base_url,
@@ -339,6 +368,39 @@ def run_live_probes(
                         )
                 except httpx.HTTPError:
                     continue
+
+        # 4b. Safe Rate-Limit Header Check on Discovered Auth Endpoints (single OPTIONS/HEAD probe)
+        if repo_map and repo_map.discovered_routes:
+            for r in repo_map.discovered_routes:
+                if any(tok in r.path.lower() for tok in ("/login", "/signin", "/register", "/otp")) and "{" not in r.path:
+                    auth_url = f"{base_url}{r.path if r.path.startswith('/') else '/' + r.path}"
+                    try:
+                        rl_resp = client.options(auth_url)
+                        probes_run += 1
+                        rl_headers = {k.lower() for k in rl_resp.headers}
+                        has_rl = any(
+                            h.startswith(("x-ratelimit", "ratelimit", "retry-after"))
+                            for h in rl_headers
+                        )
+                        if not has_rl and rl_resp.status_code < 500:
+                            findings.append(
+                                Finding(
+                                    id=make_finding_id("LIVE-NO-RATELIMIT-HEADERS", r.path, r.line),
+                                    category=Category.LIVE_SECURITY,
+                                    severity=Severity.LOW,
+                                    file=r.file,
+                                    line_start=r.line,
+                                    line_end=r.line,
+                                    rule="LIVE-NO-RATELIMIT-HEADERS",
+                                    title=f"Auth Endpoint `{r.path}` Exposes No Rate-Limit Headers",
+                                    message="Probing the auth endpoint returned no `RateLimit-*` or `X-RateLimit-*` headers (verify brute-force protection is active at app or WAF).",
+                                    fix_suggestion="Enable rate limiting on login/OTP endpoints (e.g., `slowapi`, `express-rate-limit`, or Cloudflare WAF rules).",
+                                    source="live_probe",
+                                )
+                            )
+                    except httpx.HTTPError:
+                        pass
+                    break
 
         # 5. Built Frontend JS Bundle Secret Scan
         if root_html:

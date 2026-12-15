@@ -12,6 +12,7 @@ from rich.table import Table
 
 from preflight.ingest import IngestError, ingest_target
 from preflight.live_probe import generate_verification_token
+from preflight.llm import load_dotenv_defaults
 from preflight.models import ScanConfig, ScanReport, Severity
 from preflight.pipeline import run_live_only, run_scan
 from preflight.repo_map import build_repo_map
@@ -23,6 +24,11 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
+
+
+@app.callback()
+def _init_env() -> None:
+    load_dotenv_defaults()
 
 
 def _print_summary(report: ScanReport, paths: dict[str, Path]) -> None:
@@ -94,10 +100,10 @@ def scan(
     live_url: str = typer.Option("", "--live-url", help="Optional deployed/staging URL for authorized Code-to-Live verification"),
     verify_token: str = typer.Option("", "--verify-token", help="Ownership verification token if using a custom token"),
     allow_localhost: bool = typer.Option(False, "--allow-localhost", help="Explicitly permit live probing on localhost / 127.0.0.1"),
-    llm: str = typer.Option("auto", "--llm", help="LLM provider: auto, gemini, openai, ollama, or none"),
+    llm: str = typer.Option("auto", "--llm", help="LLM provider: auto, gemini, openrouter, openai, ollama, or none"),
     model: str = typer.Option("", "--model", help="Override LLM model ID"),
     no_external_tools: bool = typer.Option(False, "--no-external-tools", help="Skip external binaries (semgrep, gitleaks, bandit, pip-audit)"),
-    output_dir: Path = typer.Option(Path("preflight-report"), "--output-dir", "-o", help="Directory to write report artifacts"),
+    output_dir: Optional[Path] = typer.Option(None, "--output-dir", "-o", help="Custom output directory (defaults to `<repo-name>-report`)"),
     fail_under: Optional[int] = typer.Option(None, "--fail-under", help="Exit with code 1 if overall score is below this threshold"),
 ) -> None:
     """Run a full Pre-Ship Audit (Functional Repo Map + Security/Vibe Checks + optional LLM + optional Live Probe)."""
@@ -171,7 +177,7 @@ def live(
     url: str = typer.Argument(..., help="Authorized staging/deployed URL to verify"),
     verify_token: str = typer.Option("", "--verify-token", help="Custom expected verification token"),
     allow_localhost: bool = typer.Option(False, "--allow-localhost", help="Allow probing localhost / 127.0.0.1"),
-    output_dir: Path = typer.Option(Path("preflight-report"), "--output-dir", "-o", help="Directory to write report artifacts"),
+    output_dir: Optional[Path] = typer.Option(None, "--output-dir", "-o", help="Custom output directory (defaults to `<host>-report`)"),
 ) -> None:
     """Run safe, authorized, read-only live security checks against a verified URL."""
     try:
@@ -184,6 +190,97 @@ def live(
     _print_summary(report, paths)
     if report.live_probe and not report.live_probe.verified:
         raise typer.Exit(code=2)
+
+
+@app.command()
+def serve(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind host for the FastAPI server"),
+    port: int = typer.Option(8000, "--port", help="Bind port for the FastAPI server"),
+    reload: bool = typer.Option(False, "--reload", help="Enable auto-reload for local development"),
+) -> None:
+    """Start the Phase 2 FastAPI backend server."""
+    import uvicorn
+
+    console.print(f"[green]Starting Preflight API on http://{host}:{port}[/green]")
+    uvicorn.run("preflight.api:app", host=host, port=port, reload=reload)
+
+
+@app.command()
+def benchmark(
+    llm: str = typer.Option("none", "--llm", help="LLM provider to include in benchmark (default: none)"),
+) -> None:
+    """Run the 10-repo labeled Precision / Recall / F1 benchmark suite."""
+    from preflight.benchmark import run_benchmark
+
+    summary = run_benchmark(llm_provider=llm)
+    console.print(
+        Panel(
+            f"[bold]Repos:[/bold] {summary.total_repos}  |  "
+            f"[bold green]Precision:[/bold green] {summary.precision:.2%}  |  "
+            f"[bold cyan]Recall:[/bold cyan] {summary.recall:.2%}  |  "
+            f"[bold]F1:[/bold] {summary.f1:.2%}  |  "
+            f"[bold]Verdict Accuracy:[/bold] {summary.verdict_accuracy:.2%}",
+            title="Preflight Benchmark Results",
+        )
+    )
+    table = Table(title="Per-Repo Evaluation")
+    table.add_column("Repo", style="cyan")
+    table.add_column("Expected")
+    table.add_column("Actual")
+    table.add_column("Score", justify="right")
+    table.add_column("TP", justify="right", style="green")
+    table.add_column("FP", justify="right", style="red")
+    table.add_column("FN", justify="right", style="yellow")
+    for c in summary.cases:
+        table.add_row(
+            c.name,
+            c.expected_verdict,
+            c.actual_verdict,
+            str(c.actual_score),
+            str(len(c.true_positives)),
+            str(len(c.false_positives)),
+            str(len(c.false_negatives)),
+        )
+    console.print(table)
+
+
+@app.command()
+def diff(
+    previous_report: Path = typer.Argument(..., help="Path to earlier report.json"),
+    current_report: Path = typer.Argument(..., help="Path to newer report.json"),
+) -> None:
+    """Compare two scan reports and output score delta and PR comment markdown."""
+    from preflight.diff import compare_scans
+
+    prev = ScanReport.model_validate_json(previous_report.read_text(encoding="utf-8"))
+    curr = ScanReport.model_validate_json(current_report.read_text(encoding="utf-8"))
+    res = compare_scans(prev, curr)
+    console.print(res.pr_comment_markdown)
+
+
+@app.command("ci-init")
+def ci_init(
+    output: Path = typer.Option(Path(".github/workflows/preflight.yml"), "--output", "-o"),
+    fail_under: int = typer.Option(75, "--fail-under"),
+) -> None:
+    """Write a ready-to-use GitHub Actions pre-ship audit workflow."""
+    from preflight.diff import generate_github_workflow
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(generate_github_workflow(fail_under=fail_under), encoding="utf-8")
+    console.print(f"[green]Created GitHub Actions workflow:[/green] {output}")
+
+
+@app.command()
+def worker(
+    redis_url: str = typer.Option("redis://127.0.0.1:6379/0", "--redis-url", envvar="PREFLIGHT_REDIS_URL"),
+    data_dir: Path = typer.Option(Path(".preflight-data"), "--data-dir", envvar="PREFLIGHT_DATA_DIR"),
+) -> None:
+    """Start a standalone Redis scan queue worker process."""
+    from preflight.queue import run_worker_loop
+
+    console.print(f"[green]Starting Preflight Redis worker ({redis_url})[/green]")
+    run_worker_loop(data_dir=data_dir.resolve(), redis_url=redis_url)
 
 
 if __name__ == "__main__":

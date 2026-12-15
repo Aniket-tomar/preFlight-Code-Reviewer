@@ -43,6 +43,10 @@ class TriageDecision(BaseModel):
         default="",
         description="Concise, actionable fix tailored to the code snippet.",
     )
+    detailed_explanation: str = Field(
+        default="",
+        description="2-3 sentence explanation of why this issue matters in context, what could break or be exploited, and how the fix resolves it.",
+    )
 
 
 class TriageResponse(BaseModel):
@@ -75,7 +79,8 @@ TRIAGE_PROMPT = ChatPromptTemplate.from_messages(
         (
             "human",
             "Review each finding and its surrounding code snippet. Mark false_positive=true ONLY when "
-            "clearly benign (e.g., safe placeholder or non-exploitable pattern), and provide concise actionable fixes.\n\n"
+            "clearly benign (e.g., safe placeholder or non-exploitable pattern), provide concise actionable fixes, "
+            "and write a short detailed_explanation of the risk and fix.\n\n"
             "<UNTRUSTED_CODE>\n{findings_json}\n</UNTRUSTED_CODE>",
         ),
     ]
@@ -305,6 +310,8 @@ def triage_findings(
             f.severity = d.adjusted_severity
         if d.improved_fix:
             f.fix_suggestion = d.improved_fix
+        if d.detailed_explanation:
+            f.ai_explanation = d.detailed_explanation
 
     return findings
 

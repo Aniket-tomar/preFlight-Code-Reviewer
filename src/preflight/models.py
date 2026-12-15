@@ -120,6 +120,7 @@ class Finding(BaseModel):
     evidence: str = ""
     false_positive: bool = False
     false_positive_reason: str = ""
+    ai_explanation: str = ""
     confidence: Literal["high", "medium", "low"] = "high"
 
 

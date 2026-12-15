@@ -20,7 +20,7 @@ from preflight.diff import compare_scans, generate_github_workflow
 from preflight.live_probe import run_live_probes
 from preflight.models import Category, Finding, RepoMap, RouteInfo, ScanConfig, Severity
 from preflight.pipeline import run_scan
-from preflight.qa import QAAnswer, answer_repo_question
+from preflight.qa import FindingExplanation, QAAnswer, answer_repo_question, explain_finding
 
 
 class _FakeQAChatModel(BaseChatModel):
@@ -183,6 +183,34 @@ def test_qa_and_scan_diff_and_ci_workflow(tmp_path: Path) -> None:
     assert not err_ans.used_llm
     assert "401 invalid api key" in err_ans.llm_error
 
+    # Per-finding explanation (deterministic + LLM structured)
+    target_finding = r1.findings[0]
+    det_exp = explain_finding(target_finding, r1, r1.context_index, chat_model=None)
+    assert not det_exp.used_llm
+    assert target_finding.file in det_exp.summary
+    assert det_exp.remediation_steps
+
+    llm_exp_model = _FakeQAChatModel(
+        structured_result=FindingExplanation(
+            finding_id=target_finding.id,
+            summary="DEBUG=True exposes tracebacks in production.",
+            risk_impact="Attackers can read stack frames and env hints.",
+            remediation_steps=["Set DEBUG = False or read from an env var."],
+            suggested_patch="DEBUG = os.getenv('DEBUG', 'false').lower() == 'true'",
+        )
+    )
+    llm_exp = explain_finding(
+        target_finding,
+        r1,
+        r1.context_index,
+        chat_model=llm_exp_model,
+        llm_label="openrouter:openai/gpt-4o-mini",
+    )
+    assert llm_exp.used_llm
+    assert llm_exp.llm_model == "openrouter:openai/gpt-4o-mini"
+    assert "tracebacks" in llm_exp.summary
+    assert llm_exp.suggested_patch
+
 
 def test_benchmark_suite_high_precision_and_recall() -> None:
     summary = run_benchmark(llm_provider="none")
@@ -232,6 +260,16 @@ def test_api_auth_quotas_qa_and_diff(tmp_path: Path, monkeypatch: Any) -> None:
         )
         assert qa.status_code == 200
         assert "app.py" in qa.json()["answer"]
+
+        first_finding_id = d1["report"]["findings"][0]["id"]
+        exp = client.post(
+            f"/api/scans/{j1}/findings/{first_finding_id}/explain",
+            headers=headers,
+            json={"llm_provider": "none"},
+        )
+        assert exp.status_code == 200
+        assert exp.json()["finding_id"] == first_finding_id
+        assert exp.json()["remediation_steps"]
 
         # Create second scan after fixing DEBUG and diff against j1
         (repo / "app.py").write_text("print('ok')\n", encoding="utf-8")

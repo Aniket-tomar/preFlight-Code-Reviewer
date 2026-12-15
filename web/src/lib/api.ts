@@ -1,6 +1,8 @@
 import type {
   AuthMeResponse,
   CheckoutSessionResponse,
+  FindingExplanation,
+  GitHubRepoItem,
   LlmStatusResponse,
   QAAnswer,
   ScanDetailResponse,
@@ -149,6 +151,22 @@ export async function askScanQuestion(
   );
 }
 
+export async function explainFinding(
+  jobId: string,
+  findingId: string,
+  payload: { llm_provider?: string; llm_model?: string; llm_api_key?: string }
+): Promise<FindingExplanation> {
+  return requestJson<FindingExplanation>(
+    `/api/scans/${encodeURIComponent(jobId)}/findings/${encodeURIComponent(findingId)}/explain`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    60000
+  );
+}
+
 export async function getScanDiff(jobId: string, prevJobId: string): Promise<ScanDiff> {
   return requestJson<ScanDiff>(`/api/scans/${encodeURIComponent(jobId)}/diff/${encodeURIComponent(prevJobId)}`);
 }
@@ -177,6 +195,10 @@ export async function createCheckout(provider: "stripe" | "razorpay" | "sandbox"
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ provider }),
   });
+}
+
+export async function getGitHubRepos(limit = 30): Promise<GitHubRepoItem[]> {
+  return requestJson<GitHubRepoItem[]>(`/api/github/repos?limit=${limit}`);
 }
 
 export function artifactUrl(

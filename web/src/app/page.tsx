@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Plus, RefreshCw, Search, Shield, Trash2 } from "lucide-react";
 import { AuthBar } from "@/components/AuthBar";
 import { ReportView } from "@/components/ReportView";
 import { ScanForm } from "@/components/ScanForm";
@@ -16,6 +17,7 @@ export default function HomePage() {
     apiKey: "",
   });
   const [jobs, setJobs] = useState<ScanJob[]>([]);
+  const [jobQuery, setJobQuery] = useState("");
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<ScanDetailResponse | null>(null);
   const [apiError, setApiError] = useState("");
@@ -90,99 +92,135 @@ export default function HomePage() {
     }
   }
 
+  const filteredJobs = jobs.filter((j) =>
+    !jobQuery.trim() ? true : j.repo_name.toLowerCase().includes(jobQuery.trim().toLowerCase())
+  );
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 bg-slate-900/70">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
-          <div>
-            <h1 className="text-lg font-bold tracking-tight text-white">Preflight</h1>
-            <p className="text-xs text-slate-400">
-              Code-to-Live Pre-Ship Auditor · Functional Map · LangChain Triage · Authorized Live Verification
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
+    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+      <header className="border-b border-zinc-800/80 bg-zinc-950">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={() => setSelectedJobId(null)}
+            className="inline-flex items-center gap-2.5 text-left"
+          >
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-zinc-100">
+              <Shield className="h-3.5 w-3.5" />
+            </span>
+            <span className="text-sm font-semibold tracking-tight text-zinc-100">Preflight</span>
+            {llmStatus?.configured && (
+              <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/70 px-2 py-0.5 text-[11px] text-zinc-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                {llmStatus.provider}
+              </span>
+            )}
+          </button>
+
+          <div className="flex items-center gap-2.5">
             <AuthBar auth={auth} onAuthChange={() => void refreshJobs()} />
             <button
               type="button"
               onClick={() => setSelectedJobId(null)}
-              className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+              className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-white"
             >
-              + New Scan
+              <Plus className="h-3.5 w-3.5" />
+              <span>New audit</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-7xl gap-6 px-6 py-6 lg:grid-cols-[290px_1fr]">
+      <main className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[260px_1fr]">
         {/* Sidebar: Scan History */}
         <aside className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Recent Scans ({jobs.length})
+            <h2 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              History ({jobs.length})
             </h2>
             <button
               type="button"
               onClick={() => void refreshJobs()}
-              className="text-xs text-blue-400 hover:underline"
+              title="Refresh history"
+              className="inline-flex items-center gap-1 text-[11px] text-zinc-400 transition hover:text-zinc-200"
             >
-              Refresh
+              <RefreshCw className="h-3 w-3" />
+              <span>Refresh</span>
             </button>
           </div>
 
+          {jobs.length > 3 && (
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={jobQuery}
+                onChange={(e) => setJobQuery(e.target.value)}
+                placeholder="Search scans..."
+                className="w-full rounded-md border border-zinc-800 bg-zinc-900/40 py-1.5 pl-8 pr-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:border-zinc-600 focus:outline-none"
+              />
+            </div>
+          )}
+
           {apiError && (
-            <div className="rounded-lg border border-amber-800 bg-amber-950/40 p-3 text-xs text-amber-200">
+            <div className="rounded-lg border border-amber-900/70 bg-amber-950/20 p-3 text-xs text-amber-300">
               {apiError}
             </div>
           )}
 
-          <div className="space-y-2">
-            {jobs.length === 0 ? (
-              <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-4 text-xs text-slate-500">
-                No scans yet. Launch your first repo or zip scan on the right.
+          <div className="space-y-1.5">
+            {filteredJobs.length === 0 ? (
+              <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/20 p-4 text-xs text-zinc-500">
+                {jobs.length === 0 ? "No audits yet. Run your first scan." : "No matching audits."}
               </div>
             ) : (
-              jobs.map((job) => {
+              filteredJobs.map((job) => {
                 const isSelected = selectedJobId === job.job_id;
-                const badgeColor =
-                  job.verdict === "READY"
-                    ? "text-emerald-400"
+                const dotColor =
+                  job.status !== "done"
+                    ? "bg-zinc-500"
+                    : job.verdict === "READY"
+                    ? "bg-emerald-400"
                     : job.verdict === "NEEDS_FIXES"
-                    ? "text-amber-300"
-                    : job.verdict === "NOT_READY"
-                    ? "text-red-400"
-                    : "text-blue-400";
+                    ? "bg-amber-400"
+                    : "bg-red-400";
+                const scoreText =
+                  job.status === "done"
+                    ? `${job.overall_score}/100`
+                    : job.status.toUpperCase();
+
                 return (
                   <div
                     key={job.job_id}
-                    className={`group rounded-lg border p-3 transition ${
+                    className={`group rounded-lg border px-3 py-2.5 transition ${
                       isSelected
-                        ? "border-blue-600 bg-slate-900"
-                        : "border-slate-800 bg-slate-900/50 hover:border-slate-700"
+                        ? "border-zinc-700 bg-zinc-900"
+                        : "border-zinc-800/80 bg-zinc-900/30 hover:border-zinc-700/80 hover:bg-zinc-900/60"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => setSelectedJobId(job.job_id)}
-                        className="flex-1 text-left"
+                        className="min-w-0 flex-1 text-left"
                       >
-                        <div className="truncate text-sm font-semibold text-slate-100">{job.repo_name}</div>
-                        <div className="mt-0.5 flex items-center gap-2 text-xs">
-                          <span className={badgeColor}>
-                            {job.status === "done"
-                              ? `${job.overall_score}/100 · ${job.verdict}`
-                              : job.status.toUpperCase()}
-                          </span>
-                          <span className="text-slate-500">{job.source_type}</span>
+                        <div className="flex items-center gap-2">
+                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
+                          <span className="truncate text-xs font-medium text-zinc-100">{job.repo_name}</span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 pl-3.5 text-[11px] text-zinc-500">
+                          <span className="tabular-nums text-zinc-400">{scoreText}</span>
+                          <span>·</span>
+                          <span>{job.source_type}</span>
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleDelete(job.job_id)}
-                        title="Delete scan record"
-                        className="text-xs text-slate-600 opacity-0 hover:text-red-400 group-hover:opacity-100"
+                        title="Delete scan"
+                        className="rounded p-1 text-zinc-600 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
                       >
-                        ✕
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -193,7 +231,7 @@ export default function HomePage() {
         </aside>
 
         {/* Main Content */}
-        <section>
+        <section className="min-w-0">
           {selectedJobId && selectedDetail ? (
             <ReportView
               detail={selectedDetail}
@@ -207,6 +245,8 @@ export default function HomePage() {
               onJobCreated={handleJobCreated}
               llmConfig={llmConfig}
               onLlmConfigChange={setLlmConfig}
+              llmStatus={llmStatus}
+              githubConnected={!!auth?.user?.has_github_token}
             />
           )}
         </section>

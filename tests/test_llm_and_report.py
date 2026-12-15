@@ -65,6 +65,7 @@ def test_langchain_triage_marks_false_positive_and_updates_fix(tmp_path: Path) -
                     false_positive_reason="Placeholder test string",
                     adjusted_severity=None,
                     improved_fix="No action needed.",
+                    detailed_explanation="This string is a benign placeholder literal, not a live credential.",
                 )
             ]
         )
@@ -73,6 +74,7 @@ def test_langchain_triage_marks_false_positive_and_updates_fix(tmp_path: Path) -
     assert updated[0].false_positive is True
     assert updated[0].false_positive_reason == "Placeholder test string"
     assert updated[0].fix_suggestion == "No action needed."
+    assert "benign placeholder" in updated[0].ai_explanation
 
 
 def test_langchain_architecture_review_returns_findings(tmp_path: Path) -> None:

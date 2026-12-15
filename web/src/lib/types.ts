@@ -77,6 +77,7 @@ export interface Finding {
   evidence: string;
   false_positive: boolean;
   false_positive_reason: string;
+  ai_explanation?: string;
   confidence: string;
 }
 
@@ -181,6 +182,26 @@ export interface QAAnswer {
   used_llm: boolean;
   llm_model?: string;
   llm_error?: string;
+}
+
+export interface FindingExplanation {
+  finding_id: string;
+  summary: string;
+  risk_impact: string;
+  remediation_steps: string[];
+  suggested_patch: string;
+  used_llm: boolean;
+  llm_model?: string;
+  llm_error?: string;
+}
+
+export interface GitHubRepoItem {
+  full_name: string;
+  html_url: string;
+  private: boolean;
+  default_branch: string;
+  language: string;
+  updated_at: string;
 }
 
 export interface ScanDiff {

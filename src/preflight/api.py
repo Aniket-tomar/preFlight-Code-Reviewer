@@ -28,12 +28,19 @@ from preflight.billing import (
     process_stripe_webhook,
 )
 from preflight.diff import ScanDiff, compare_scans, generate_github_workflow
+from preflight.github_app import (
+    GitHubRepoItem,
+    PullRequestWebhookResult,
+    handle_pull_request_webhook,
+    list_user_repos,
+    verify_github_webhook_signature,
+)
 from preflight.ingest import detect_source_type
 from preflight.job_store import JobStore, ScanJob
 from preflight.live_probe import generate_verification_token
 from preflight.llm import build_chat_model, describe_env_llm, load_dotenv_defaults
 from preflight.models import ScanConfig, ScanReport
-from preflight.qa import QAAnswer, answer_repo_question
+from preflight.qa import FindingExplanation, QAAnswer, answer_repo_question, explain_finding
 from preflight.queue import QueuedJobPayload, build_dispatcher
 from preflight.report import extract_repo_name
 
@@ -71,6 +78,12 @@ class AuthCredentialsRequest(BaseModel):
 
 class AskQuestionRequest(BaseModel):
     question: str = Field(..., min_length=2, max_length=1000)
+    llm_provider: Literal["auto", "gemini", "openrouter", "openai", "ollama", "none"] = "auto"
+    llm_model: str = ""
+    llm_api_key: str = ""
+
+
+class ExplainFindingRequest(BaseModel):
     llm_provider: Literal["auto", "gemini", "openrouter", "openai", "ollama", "none"] = "auto"
     llm_model: str = ""
     llm_api_key: str = ""
@@ -287,6 +300,23 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
         _set_session_cookie(resp, session_token)
         return resp
 
+    @app.get("/api/github/repos", response_model=list[GitHubRepoItem])
+    def github_user_repos(
+        limit: int = 30,
+        authorization: str | None = Header(default=None),
+        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    ) -> list[GitHubRepoItem]:
+        user = _current_user(authorization, session_cookie)
+        if not user:
+            raise HTTPException(status_code=401, detail="Sign in with GitHub first to list repositories.")
+        gh_token = auth_store.get_github_token(user.user_id)
+        if not gh_token:
+            raise HTTPException(status_code=400, detail="No GitHub OAuth token linked to this account.")
+        try:
+            return list_user_repos(gh_token, limit=limit)
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"GitHub API request failed: {exc}") from exc
+
     # --- Verification & CI Utilities ---
     @app.post("/api/verify-token")
     def verify_token(req: VerifyTokenRequest) -> dict[str, str]:
@@ -479,6 +509,34 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
             requested_provider=req.llm_provider,
         )
 
+    @app.post("/api/scans/{job_id}/findings/{finding_id}/explain", response_model=FindingExplanation)
+    def explain_scan_finding(
+        job_id: str,
+        finding_id: str,
+        req: ExplainFindingRequest,
+        authorization: str | None = Header(default=None),
+        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    ) -> FindingExplanation:
+        user = _current_user(authorization, session_cookie)
+        job, report = _load_completed_report(job_id, user)
+        finding = next((f for f in report.findings if f.id == finding_id), None)
+        if not finding:
+            raise HTTPException(status_code=404, detail="Finding not found.")
+
+        ctx_path = Path(job.report_dir) / "context_index.json"
+        ctx_index = json.loads(ctx_path.read_text(encoding="utf-8")) if ctx_path.is_file() else {}
+        resolved = build_chat_model(req.llm_provider, req.llm_model, api_key=req.llm_api_key)
+        llm_label = f"{resolved[0].provider}:{resolved[0].model}" if resolved else ""
+        chat_model = resolved[1] if resolved else None
+        return explain_finding(
+            finding,
+            report,
+            ctx_index,
+            chat_model=chat_model,
+            llm_label=llm_label,
+            requested_provider=req.llm_provider,
+        )
+
     @app.get("/api/scans/{job_id}/diff/{prev_job_id}", response_model=ScanDiff)
     def diff_scans(
         job_id: str,
@@ -550,6 +608,34 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
             return process_razorpay_webhook(raw, razorpay_signature, auth_store)
         except PermissionError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # --- Phase 4: GitHub PR Webhook Bot ---
+    @app.post("/api/webhooks/github")
+    async def github_webhook(
+        request: Request,
+        x_github_event: str = Header(default="", alias="X-GitHub-Event"),
+        x_hub_signature_256: str = Header(default="", alias="X-Hub-Signature-256"),
+    ) -> dict:
+        raw = await request.body()
+        secret = os.environ.get("GITHUB_WEBHOOK_SECRET", "").strip()
+        if not verify_github_webhook_signature(raw, x_hub_signature_256, secret):
+            raise HTTPException(status_code=401, detail="Invalid GitHub webhook signature.")
+
+        if x_github_event == "ping":
+            return {"status": "pong"}
+        if x_github_event != "pull_request":
+            return {"status": "ignored", "event": x_github_event}
+
+        payload = json.loads(raw.decode("utf-8"))
+        try:
+            res: PullRequestWebhookResult = handle_pull_request_webhook(
+                payload,
+                store=store,
+                reports_root=reports_root,
+            )
+            return res.model_dump(mode="json")
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"PR audit failed: {exc}") from exc
 
     return app
 

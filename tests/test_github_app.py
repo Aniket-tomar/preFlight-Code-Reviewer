@@ -157,3 +157,43 @@ def test_api_github_repos_and_webhook_endpoints(tmp_path: Path, monkeypatch: Any
         )
         assert ping_wh.status_code == 200
         assert ping_wh.json()["status"] == "pong"
+
+
+def test_github_oauth_callback_redirects_with_session_token(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "gh_cid")
+    monkeypatch.setenv("GITHUB_CLIENT_SECRET", "gh_csec")
+    monkeypatch.setenv("PREFLIGHT_FRONTEND_URL", "http://localhost:3000")
+
+    def fake_transport(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "github.com":
+            return httpx.Response(200, json={"access_token": "gho_oauth_tok"})
+        if request.url.path == "/user":
+            return httpx.Response(200, json={"login": "octocat", "email": None})
+        if request.url.path == "/user/emails":
+            return httpx.Response(200, json=[{"email": "octo@example.com", "primary": True, "verified": True}])
+        return httpx.Response(404)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "preflight.api.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(fake_transport)),
+    )
+
+    app = create_app(data_dir=tmp_path / "data")
+    with TestClient(app) as client:
+        login_resp = client.get("/api/auth/github/login", follow_redirects=False)
+        assert login_resp.status_code == 307
+        loc = login_resp.headers["location"]
+        state = loc.split("state=")[1].split("&")[0]
+
+        cb_resp = client.get(f"/api/auth/github/callback?code=abc&state={state}", follow_redirects=False)
+        assert cb_resp.status_code == 307
+        redirect_to = cb_resp.headers["location"]
+        assert redirect_to.startswith("http://localhost:3000/#token=")
+        token = redirect_to.split("#token=", 1)[1]
+
+        me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert me.status_code == 200
+        assert me.json()["user"]["github_login"] == "octocat"
+        assert me.json()["user"]["email"] == "octo@example.com"
+        assert me.json()["user"]["has_github_token"] is True

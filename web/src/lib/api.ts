@@ -4,6 +4,8 @@ import type {
   FindingExplanation,
   GitHubRepoItem,
   LlmStatusResponse,
+  MonitorRule,
+  MonitorsListResponse,
   QAAnswer,
   ScanDetailResponse,
   ScanDiff,
@@ -14,11 +16,55 @@ import type {
 } from "./types";
 
 const DEFAULT_API_BASE = "http://127.0.0.1:8000";
+const TOKEN_STORAGE_KEY = "preflight_auth_token";
 
 let authTokenMemory = "";
 
 export function setAuthToken(token: string): void {
   authTokenMemory = token;
+  if (typeof window !== "undefined") {
+    try {
+      if (token) {
+        window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+}
+
+export function getAuthToken(): string {
+  if (authTokenMemory) return authTokenMemory;
+  if (typeof window !== "undefined") {
+    try {
+      const saved = window.sessionStorage.getItem(TOKEN_STORAGE_KEY) || "";
+      if (saved) {
+        authTokenMemory = saved;
+        return saved;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  return "";
+}
+
+export function consumeAuthTokenFromHash(): string {
+  if (typeof window === "undefined") return "";
+  const hash = window.location.hash || "";
+  if (!hash.includes("token=")) return "";
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  const token = params.get("token")?.trim() || "";
+  if (token) {
+    setAuthToken(token);
+    params.delete("token");
+    const nextHash = params.toString();
+    const cleanUrl = window.location.pathname + window.location.search + (nextHash ? `#${nextHash}` : "");
+    window.history.replaceState(null, "", cleanUrl);
+  }
+  return token;
 }
 
 export function getApiBase(): string {
@@ -27,8 +73,9 @@ export function getApiBase(): string {
 
 function authHeaders(extra?: HeadersInit): HeadersInit {
   const base: Record<string, string> = {};
-  if (authTokenMemory) {
-    base.Authorization = `Bearer ${authTokenMemory}`;
+  const token = getAuthToken();
+  if (token) {
+    base.Authorization = `Bearer ${token}`;
   }
   if (extra && !(extra instanceof Headers) && !Array.isArray(extra)) {
     return { ...base, ...extra };
@@ -62,6 +109,35 @@ export async function getAuthMe(): Promise<AuthMeResponse> {
 
 export async function getLlmStatus(): Promise<LlmStatusResponse> {
   return requestJson<LlmStatusResponse>("/api/llm/status");
+}
+
+export async function loginAsGuest(): Promise<{ user: UserAccount; usage: UsageInfo; token: string }> {
+  const res = await requestJson<{ user: UserAccount; usage: UsageInfo; token: string }>("/api/auth/guest", {
+    method: "POST",
+  });
+  setAuthToken(res.token);
+  return res;
+}
+
+export async function createUpiOrder(
+  packId: import("./types").PackId
+): Promise<import("./types").UpiOrderResponse> {
+  return requestJson<import("./types").UpiOrderResponse>("/api/billing/upi/create", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pack_id: packId }),
+  });
+}
+
+export async function confirmUpiOrder(
+  orderId: string,
+  utr: string
+): Promise<import("./types").UpiConfirmResponse> {
+  return requestJson<import("./types").UpiConfirmResponse>("/api/billing/upi/confirm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ order_id: orderId, utr }),
+  });
 }
 
 export async function loginEmail(email: string, password: string): Promise<{ user: UserAccount; usage: UsageInfo; token: string }> {
@@ -199,6 +275,47 @@ export async function createCheckout(provider: "stripe" | "razorpay" | "sandbox"
 
 export async function getGitHubRepos(limit = 30): Promise<GitHubRepoItem[]> {
   return requestJson<GitHubRepoItem[]>(`/api/github/repos?limit=${limit}`);
+}
+
+export async function listMonitors(): Promise<MonitorsListResponse> {
+  return requestJson<MonitorsListResponse>("/api/monitors");
+}
+
+export async function createMonitor(payload: {
+  target: string;
+  name?: string;
+  live_url?: string;
+  interval_minutes: number;
+  alert_threshold: number;
+  webhook_url?: string;
+}): Promise<MonitorRule> {
+  return requestJson<MonitorRule>("/api/monitors", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function runMonitorNow(monitorId: string): Promise<{ monitor: MonitorRule; job: ScanJob }> {
+  return requestJson<{ monitor: MonitorRule; job: ScanJob }>(
+    `/api/monitors/${encodeURIComponent(monitorId)}/run`,
+    { method: "POST" },
+    60000
+  );
+}
+
+export async function toggleMonitor(monitorId: string, enabled: boolean): Promise<MonitorRule> {
+  return requestJson<MonitorRule>(`/api/monitors/${encodeURIComponent(monitorId)}/toggle`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export async function deleteMonitor(monitorId: string): Promise<void> {
+  await requestJson<{ deleted: boolean }>(`/api/monitors/${encodeURIComponent(monitorId)}`, {
+    method: "DELETE",
+  });
 }
 
 export function artifactUrl(

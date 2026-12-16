@@ -283,5 +283,42 @@ def worker(
     run_worker_loop(data_dir=data_dir.resolve(), redis_url=redis_url)
 
 
+@app.command("monitor-run")
+def monitor_run(
+    data_dir: Path = typer.Option(Path(".preflight-data"), "--data-dir", envvar="PREFLIGHT_DATA_DIR"),
+) -> None:
+    """Execute all due scheduled monitors and emit drift alerts if thresholds are breached."""
+    from preflight.monitors import run_due_monitors
+
+    results = run_due_monitors(data_dir=data_dir.resolve())
+    if not results:
+        console.print("[dim]No scheduled monitors due right now.[/dim]")
+        return
+    for mon, job, alert in results:
+        console.print(f"[green]{mon.name}[/green] -> {job.overall_score}/100 ({job.verdict})")
+        if alert:
+            console.print(f"  [yellow]Alert:[/yellow] {alert.message}")
+
+
+@app.command("approve-upi")
+def approve_upi_cmd(
+    order_id: str = typer.Argument(..., help="UPI order ID (e.g. upi-abc123def4)"),
+    data_dir: Path = typer.Option(Path(".preflight-data"), "--data-dir", envvar="PREFLIGHT_DATA_DIR"),
+) -> None:
+    """Credit a pending UPI order after verifying incoming bank/PhonePe receipt."""
+    from preflight.auth import AuthStore
+    from preflight.billing import approve_upi_order
+
+    auth_store = AuthStore(data_dir.resolve() / "jobs.db")
+    try:
+        res = approve_upi_order(order_id, auth_store)
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=2) from exc
+    console.print(
+        f"[green]Approved {res['order_id']}[/green]: added +{res['scans_added']} scans"
+    )
+
+
 if __name__ == "__main__":
     app()

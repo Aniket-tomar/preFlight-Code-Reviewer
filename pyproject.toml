@@ -23,6 +23,7 @@ dependencies = [
     "python-multipart>=0.0.12",
     "fpdf2>=2.8.0",
     "redis>=5.0.0",
+    "psycopg[binary]>=3.2.0",
 ]
 
 [project.optional-dependencies]

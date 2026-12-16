@@ -1,0 +1,69 @@
+services:
+  - type: web
+    name: preflight-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: PREFLIGHT_DATA_DIR
+        value: /app/data
+      - key: PREFLIGHT_AUTH_REQUIRED
+        value: "false"
+      - key: PREFLIGHT_BILLING_MODE
+        value: sandbox
+      - key: DATABASE_URL
+        fromDatabase:
+          name: preflight-db
+          property: connectionString
+      - key: PREFLIGHT_REDIS_URL
+        fromService:
+          type: redis
+          name: preflight-redis
+          property: connectionString
+      - key: PREFLIGHT_ENCRYPTION_KEY
+        generateValue: true
+      - key: PREFLIGHT_CORS_ORIGINS
+        sync: false
+      - key: PREFLIGHT_FRONTEND_URL
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+
+  - type: worker
+    name: preflight-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: preflight worker --redis-url $PREFLIGHT_REDIS_URL --data-dir /app/data
+    envVars:
+      - key: PREFLIGHT_DATA_DIR
+        value: /app/data
+      - key: DATABASE_URL
+        fromDatabase:
+          name: preflight-db
+          property: connectionString
+      - key: PREFLIGHT_REDIS_URL
+        fromService:
+          type: redis
+          name: preflight-redis
+          property: connectionString
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+
+  - type: redis
+    name: preflight-redis
+    ipAllowList: []
+
+databases:
+  - name: preflight-db
+    databaseName: preflight
+    user: preflight

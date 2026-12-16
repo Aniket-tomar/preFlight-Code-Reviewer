@@ -128,11 +128,16 @@ export interface VerifyTokenResponse {
   well_known_url: string;
 }
 
+export type PlanName = "guest" | "free" | "pro";
+export type PackId = "pack_10" | "pack_50";
+
 export interface UserAccount {
   user_id: string;
   email: string;
   github_login: string;
-  plan: "free" | "pro";
+  plan: PlanName;
+  bonus_scans?: number;
+  is_guest?: boolean;
   has_github_token: boolean;
   created_at: string;
 }
@@ -141,8 +146,42 @@ export interface UsageInfo {
   month: string;
   scans_used: number;
   scans_limit: number;
+  bonus_scans?: number;
   max_files: number;
-  plan: "free" | "pro";
+  plan: PlanName;
+}
+
+export interface ScanPack {
+  pack_id: PackId;
+  scans: number;
+  amount_inr: number;
+  label: string;
+  note: string;
+}
+
+export interface UpiOrderResponse {
+  order_id: string;
+  pack_id: PackId;
+  label: string;
+  amount_inr: number;
+  scans_added: number;
+  upi_id: string;
+  payee_name: string;
+  upi_uri: string;
+  mode: "live" | "sandbox";
+  status: "pending" | "paid";
+  razorpay_url: string;
+  message: string;
+}
+
+export interface UpiConfirmResponse {
+  status: "paid" | "pending_review" | string;
+  order_id: string;
+  utr: string;
+  scans_added: number;
+  message?: string;
+  user: UserAccount;
+  usage: UsageInfo;
 }
 
 export interface AuthMeResponse {
@@ -153,13 +192,16 @@ export interface AuthMeResponse {
   billing_mode?: string;
   stripe_enabled?: boolean;
   razorpay_enabled?: boolean;
+  upi_enabled?: boolean;
+  upi_id?: string;
+  scan_packs?: ScanPack[];
 }
 
 export interface CheckoutSessionResponse {
   provider: string;
   mode: "live" | "sandbox";
   checkout_url: string;
-  upgraded_plan: "free" | "pro" | null;
+  upgraded_plan: PlanName | null;
   message: string;
 }
 
@@ -202,6 +244,43 @@ export interface GitHubRepoItem {
   default_branch: string;
   language: string;
   updated_at: string;
+}
+
+export interface MonitorRule {
+  monitor_id: string;
+  user_id: string;
+  name: string;
+  target: string;
+  live_url: string;
+  interval_minutes: number;
+  alert_threshold: number;
+  webhook_url: string;
+  enabled: boolean;
+  last_run_at: string;
+  next_run_at: string;
+  last_job_id: string;
+  last_score: number | null;
+  last_verdict: string;
+  created_at: string;
+}
+
+export interface MonitorAlert {
+  alert_id: string;
+  monitor_id: string;
+  monitor_name: string;
+  job_id: string;
+  previous_score: number | null;
+  current_score: number;
+  score_delta: number | null;
+  verdict: string;
+  message: string;
+  delivered: boolean;
+  created_at: string;
+}
+
+export interface MonitorsListResponse {
+  monitors: MonitorRule[];
+  alerts: MonitorAlert[];
 }
 
 export interface ScanDiff {

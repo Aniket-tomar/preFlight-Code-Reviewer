@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Plus, RefreshCw, Search, Shield, Trash2 } from "lucide-react";
+import { Menu, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { AuthBar } from "@/components/AuthBar";
+import { BillingModal } from "@/components/BillingModal";
+import { LoginModal } from "@/components/LoginModal";
 import { ReportView } from "@/components/ReportView";
 import { ScanForm } from "@/components/ScanForm";
-import { deleteScan, getAuthMe, getLlmStatus, getScanDetail, listScans } from "@/lib/api";
-import type { AuthMeResponse, LlmConfigInput, LlmStatusResponse, ScanDetailResponse, ScanJob } from "@/lib/types";
+import { consumeAuthTokenFromHash, deleteScan, getAuthMe, getLlmStatus, getScanDetail, listScans, loginAsGuest } from "@/lib/api";
+import type { AuthMeResponse, LlmConfigInput, LlmStatusResponse, ScanDetailResponse, ScanJob, UpiConfirmResponse, UsageInfo, UserAccount } from "@/lib/types";
 
 export default function HomePage() {
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
@@ -18,9 +20,12 @@ export default function HomePage() {
   });
   const [jobs, setJobs] = useState<ScanJob[]>([]);
   const [jobQuery, setJobQuery] = useState("");
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<ScanDetailResponse | null>(null);
   const [apiError, setApiError] = useState("");
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [billingModalOpen, setBillingModalOpen] = useState(false);
 
   const refreshJobs = useCallback(async () => {
     try {
@@ -33,18 +38,51 @@ export default function HomePage() {
       setApiError(
         err instanceof Error
           ? `Cannot reach Preflight API (${err.message}). Start it with: uv run preflight serve`
-          : "Cannot reach Preflight API."
+          : "Cannot reach Preflight API"
       );
     }
   }, []);
 
   useEffect(() => {
-    void refreshJobs();
-  }, [refreshJobs]);
+    consumeAuthTokenFromHash();
+    let cancelled = false;
+    async function init() {
+      try {
+        const [me, items, llm] = await Promise.all([getAuthMe(), listScans(), getLlmStatus().catch(() => null)]);
+        if (cancelled) return;
+        setAuth(me);
+        setJobs(items);
+        if (llm) setLlmStatus(llm);
+        setApiError("");
+        if (!me.user) {
+          setLoginModalOpen(true);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        setApiError(
+          err instanceof Error
+            ? `Cannot reach Preflight API (${err.message}). Start it with: uv run preflight serve`
+            : "Cannot reach Preflight API"
+        );
+      }
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setDrawerOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerOpen]);
 
   useEffect(() => {
     if (!selectedJobId) {
-      setSelectedDetail(null);
       return;
     }
     let cancelled = false;
@@ -77,6 +115,7 @@ export default function HomePage() {
   function handleJobCreated(job: ScanJob) {
     setJobs((prev) => [job, ...prev]);
     setSelectedJobId(job.job_id);
+    setDrawerOpen(false);
     void refreshJobs();
   }
 
@@ -92,135 +131,210 @@ export default function HomePage() {
     }
   }
 
+  function handleAuthenticated(payload: { user: UserAccount; usage: UsageInfo }) {
+    setAuth((prev) =>
+      prev
+        ? { ...prev, user: payload.user, usage: payload.usage }
+        : {
+            user: payload.user,
+            usage: payload.usage,
+            auth_required: false,
+            github_oauth_enabled: false,
+          }
+    );
+    void refreshJobs();
+  }
+
+  function handleBillingSuccess(confirmed: UpiConfirmResponse) {
+    setAuth((prev) =>
+      prev
+        ? { ...prev, user: confirmed.user, usage: confirmed.usage }
+        : prev
+    );
+    void refreshJobs();
+  }
+
+  async function handleEnsureSession(): Promise<boolean> {
+    if (auth?.user) return true;
+    try {
+      const guest = await loginAsGuest();
+      handleAuthenticated({ user: guest.user, usage: guest.usage });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   const filteredJobs = jobs.filter((j) =>
     !jobQuery.trim() ? true : j.repo_name.toLowerCase().includes(jobQuery.trim().toLowerCase())
   );
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      <header className="border-b border-zinc-800/80 bg-zinc-950">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <button
-            type="button"
-            onClick={() => setSelectedJobId(null)}
-            className="inline-flex items-center gap-2.5 text-left"
-          >
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-zinc-100">
-              <Shield className="h-3.5 w-3.5" />
-            </span>
-            <span className="text-sm font-semibold tracking-tight text-zinc-100">Preflight</span>
-            {llmStatus?.configured && (
-              <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/70 px-2 py-0.5 text-[11px] text-zinc-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                {llmStatus.provider}
-              </span>
-            )}
-          </button>
+    <div className="min-h-screen bg-black text-zinc-100">
+      <header className="border-b border-white/10 bg-black">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-6 px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen((v) => !v)}
+              aria-label="Toggle audit history menu"
+              aria-expanded={drawerOpen}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#0a0a0c] text-zinc-300 transition-colors hover:border-white/20 hover:text-white"
+            >
+              <Menu className="h-4 w-4" strokeWidth={1.5} />
+            </button>
 
-          <div className="flex items-center gap-2.5">
-            <AuthBar auth={auth} onAuthChange={() => void refreshJobs()} />
             <button
               type="button"
               onClick={() => setSelectedJobId(null)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-white"
+              className="inline-flex items-center gap-2.5 text-left"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <span className="h-2 w-2 rounded-full bg-[#10b981]" />
+              <span className="text-base font-medium tracking-tight text-white">Preflight</span>
+            </button>
+            {llmStatus?.configured && (
+              <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-zinc-500">
+                <span>·</span>
+                <span>{llmStatus.provider}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3">
+            <AuthBar
+              auth={auth}
+              onAuthChange={() => void refreshJobs()}
+              onOpenLogin={() => setLoginModalOpen(true)}
+              onOpenBilling={() => setBillingModalOpen(true)}
+            />
+            <button
+              type="button"
+              onClick={() => setSelectedJobId(null)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-medium text-black transition-colors hover:bg-zinc-200"
+            >
+              <Plus className="h-4 w-4" strokeWidth={1.5} />
               <span>New audit</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[260px_1fr]">
-        {/* Sidebar: Scan History */}
-        <aside className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-              History ({jobs.length})
-            </h2>
-            <button
-              type="button"
-              onClick={() => void refreshJobs()}
-              title="Refresh history"
-              className="inline-flex items-center gap-1 text-[11px] text-zinc-400 transition hover:text-zinc-200"
-            >
-              <RefreshCw className="h-3 w-3" />
-              <span>Refresh</span>
-            </button>
+      {/* Left-to-right slide-over drawer for Recent audits */}
+      <div
+        className={`fixed inset-0 z-40 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          drawerOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+        }`}
+        aria-hidden={!drawerOpen}
+      >
+        <div
+          onClick={() => setDrawerOpen(false)}
+          className="absolute inset-0 bg-black/70"
+        />
+
+        <aside
+          className={`relative flex h-full w-72 max-w-[85vw] flex-col border-r border-white/10 bg-[#0a0a0c] p-5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            drawerOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
+        >
+          <div className="flex items-center justify-between border-b border-white/10 pb-4">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-medium text-white">Recent audits</span>
+              <span className="font-mono text-xs text-zinc-500 tabular-nums">{jobs.length}</span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void refreshJobs()}
+                title="Refresh"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-[#141417] hover:text-white"
+              >
+                <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                aria-label="Close menu"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-[#141417] hover:text-white"
+              >
+                <X className="h-4 w-4" strokeWidth={1.5} />
+              </button>
+            </div>
           </div>
 
           {jobs.length > 3 && (
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+            <div className="relative mt-4">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500"
+                strokeWidth={1.5}
+              />
               <input
                 type="text"
                 value={jobQuery}
                 onChange={(e) => setJobQuery(e.target.value)}
-                placeholder="Search scans..."
-                className="w-full rounded-md border border-zinc-800 bg-zinc-900/40 py-1.5 pl-8 pr-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:border-zinc-600 focus:outline-none"
+                placeholder="Search"
+                className="h-8 w-full rounded-lg border border-white/10 bg-black pl-8 pr-3 text-xs text-zinc-200 placeholder-zinc-500 focus:border-white/25 focus:outline-none"
               />
             </div>
           )}
 
           {apiError && (
-            <div className="rounded-lg border border-amber-900/70 bg-amber-950/20 p-3 text-xs text-amber-300">
+            <div className="mt-4 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3 text-xs text-amber-300">
               {apiError}
             </div>
           )}
 
-          <div className="space-y-1.5">
+          <div className="mt-4 flex-1 space-y-1 overflow-y-auto">
             {filteredJobs.length === 0 ? (
-              <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/20 p-4 text-xs text-zinc-500">
-                {jobs.length === 0 ? "No audits yet. Run your first scan." : "No matching audits."}
+              <div className="py-4 text-xs text-zinc-500">
+                {jobs.length === 0 ? "No audits yet" : "No matching audits"}
               </div>
             ) : (
               filteredJobs.map((job) => {
                 const isSelected = selectedJobId === job.job_id;
                 const dotColor =
                   job.status !== "done"
-                    ? "bg-zinc-500"
+                    ? "bg-zinc-600"
                     : job.verdict === "READY"
-                    ? "bg-emerald-400"
+                    ? "bg-[#4cc38a]"
                     : job.verdict === "NEEDS_FIXES"
-                    ? "bg-amber-400"
-                    : "bg-red-400";
+                    ? "bg-[#d99a38]"
+                    : "bg-[#e5484d]";
                 const scoreText =
                   job.status === "done"
-                    ? `${job.overall_score}/100`
-                    : job.status.toUpperCase();
+                    ? `${job.overall_score}`
+                    : job.status === "failed"
+                    ? "Failed"
+                    : job.status;
 
                 return (
                   <div
                     key={job.job_id}
-                    className={`group rounded-lg border px-3 py-2.5 transition ${
+                    className={`group flex h-9 items-center justify-between gap-2 rounded-lg px-2.5 transition-colors ${
                       isSelected
-                        ? "border-zinc-700 bg-zinc-900"
-                        : "border-zinc-800/80 bg-zinc-900/30 hover:border-zinc-700/80 hover:bg-zinc-900/60"
+                        ? "border border-white/10 bg-[#141417] text-white"
+                        : "border border-transparent text-zinc-400 hover:bg-black/60 hover:text-zinc-200"
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedJobId(job.job_id)}
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
-                          <span className="truncate text-xs font-medium text-zinc-100">{job.repo_name}</span>
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 pl-3.5 text-[11px] text-zinc-500">
-                          <span className="tabular-nums text-zinc-400">{scoreText}</span>
-                          <span>·</span>
-                          <span>{job.source_type}</span>
-                        </div>
-                      </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedJobId(job.job_id);
+                        setDrawerOpen(false);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
+                      <span className="truncate text-sm">{job.repo_name}</span>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="font-mono text-xs text-zinc-500 tabular-nums">{scoreText}</span>
                       <button
                         type="button"
                         onClick={() => void handleDelete(job.job_id)}
-                        title="Delete scan"
-                        className="rounded p-1 text-zinc-600 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
+                        title="Delete audit"
+                        className="rounded p-1 text-zinc-600 opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
                       </button>
                     </div>
                   </div>
@@ -228,29 +342,67 @@ export default function HomePage() {
               })
             )}
           </div>
-        </aside>
 
-        {/* Main Content */}
-        <section className="min-w-0">
-          {selectedJobId && selectedDetail ? (
-            <ReportView
-              detail={selectedDetail}
-              allJobs={jobs}
-              llmConfig={llmConfig}
-              onLlmConfigChange={setLlmConfig}
-              llmStatus={llmStatus}
-            />
-          ) : (
-            <ScanForm
-              onJobCreated={handleJobCreated}
-              llmConfig={llmConfig}
-              onLlmConfigChange={setLlmConfig}
-              llmStatus={llmStatus}
-              githubConnected={!!auth?.user?.has_github_token}
-            />
-          )}
-        </section>
+          <div className="border-t border-white/10 pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedJobId(null);
+                setDrawerOpen(false);
+              }}
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-full bg-white text-xs font-medium text-black transition-colors hover:bg-zinc-200"
+            >
+              <Plus className="h-4 w-4" strokeWidth={1.5} />
+              <span>New audit</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      {/* Main Workspace (full width without permanent sidebar column) */}
+      <main className="mx-auto max-w-[1280px] px-6 py-8">
+        {apiError && !drawerOpen && (
+          <div className="mb-6 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3 text-xs text-amber-300">
+            {apiError}
+          </div>
+        )}
+        {selectedJobId && selectedDetail && selectedDetail.job.job_id === selectedJobId ? (
+          <ReportView
+            detail={selectedDetail}
+            allJobs={jobs}
+            llmConfig={llmConfig}
+            onLlmConfigChange={setLlmConfig}
+            llmStatus={llmStatus}
+          />
+        ) : (
+          <ScanForm
+            onJobCreated={handleJobCreated}
+            llmConfig={llmConfig}
+            onLlmConfigChange={setLlmConfig}
+            llmStatus={llmStatus}
+            githubConnected={!!auth?.user?.has_github_token}
+            githubOAuthEnabled={!!auth?.github_oauth_enabled}
+            onOpenBilling={() => setBillingModalOpen(true)}
+            onOpenLogin={() => setLoginModalOpen(true)}
+          />
+        )}
       </main>
+
+      <LoginModal
+        open={loginModalOpen}
+        onClose={() => setLoginModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+        githubOAuthEnabled={!!auth?.github_oauth_enabled}
+      />
+
+      <BillingModal
+        open={billingModalOpen}
+        onClose={() => setBillingModalOpen(false)}
+        usage={auth?.usage ?? null}
+        packs={auth?.scan_packs}
+        onEnsureSession={handleEnsureSession}
+        onSuccess={handleBillingSuccess}
+      />
     </div>
   );
 }

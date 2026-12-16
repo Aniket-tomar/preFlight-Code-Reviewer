@@ -1,14 +1,15 @@
-"""SQLite-backed job store for asynchronous Phase 2 scan orchestration."""
+"""SQLite / PostgreSQL-backed job store for asynchronous scan orchestration."""
 
 from __future__ import annotations
 
-import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
+
+from preflight.db import DatabaseConnection, open_db
 
 JobStatus = Literal["queued", "running", "done", "failed"]
 
@@ -29,18 +30,17 @@ class ScanJob(BaseModel):
 
 
 class JobStore:
-    """Thread-safe SQLite store for scan jobs."""
+    """Thread-safe SQLite / PostgreSQL store for scan jobs."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, database_url: str | None = None) -> None:
         self.db_path = db_path
+        self.database_url = database_url
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self) -> DatabaseConnection:
+        return open_db(self.db_path, database_url=self.database_url)
 
     def _init_db(self) -> None:
         with self._lock, self._connect() as conn:
@@ -62,9 +62,10 @@ class JobStore:
                 )
                 """
             )
-            cols = {r["name"] for r in conn.execute("PRAGMA table_info(scan_jobs)").fetchall()}
-            if "user_id" not in cols:
-                conn.execute("ALTER TABLE scan_jobs ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
+            if conn.backend == "sqlite":
+                cols = {r["name"] for r in conn.execute("PRAGMA table_info(scan_jobs)").fetchall()}
+                if "user_id" not in cols:
+                    conn.execute("ALTER TABLE scan_jobs ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
             conn.commit()
 
     def create_job(

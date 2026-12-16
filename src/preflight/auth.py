@@ -7,19 +7,21 @@ import hashlib
 import hmac
 import os
 import secrets
-import sqlite3
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel
 
-PlanName = Literal["free", "pro"]
+from preflight.db import DatabaseConnection, open_db
+
+PlanName = Literal["guest", "free", "pro"]
 
 PLAN_LIMITS: dict[PlanName, dict[str, int]] = {
+    "guest": {"scans_per_month": 3, "max_files": 150},
     "free": {"scans_per_month": 10, "max_files": 150},
     "pro": {"scans_per_month": 200, "max_files": 500},
 }
@@ -30,6 +32,8 @@ class UserAccount(BaseModel):
     email: str = ""
     github_login: str = ""
     plan: PlanName = "free"
+    bonus_scans: int = 0
+    is_guest: bool = False
     has_github_token: bool = False
     created_at: str
 
@@ -38,6 +42,7 @@ class UsageInfo(BaseModel):
     month: str
     scans_used: int
     scans_limit: int
+    bonus_scans: int = 0
     max_files: int
     plan: PlanName
 
@@ -79,19 +84,18 @@ def current_month() -> str:
 
 
 class AuthStore:
-    """SQLite store for users, encrypted GitHub tokens, sessions, and monthly usage."""
+    """SQLite / PostgreSQL store for users, encrypted GitHub tokens, sessions, and monthly usage."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, database_url: str | None = None) -> None:
         self.db_path = db_path
+        self.database_url = database_url
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._fernet = _get_fernet(self.db_path.parent)
         self._lock = threading.Lock()
         self._init_tables()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self) -> DatabaseConnection:
+        return open_db(self.db_path, database_url=self.database_url)
 
     def _init_tables(self) -> None:
         with self._lock, self._connect() as conn:
@@ -104,7 +108,28 @@ class AuthStore:
                     github_login TEXT NOT NULL DEFAULT '',
                     github_token_enc TEXT NOT NULL DEFAULT '',
                     plan TEXT NOT NULL DEFAULT 'free',
+                    bonus_scans INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
+                )
+                """
+            )
+            if conn.backend == "sqlite":
+                user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+                if "bonus_scans" not in user_cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN bonus_scans INTEGER NOT NULL DEFAULT 0")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS upi_orders (
+                    order_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    pack_id TEXT NOT NULL,
+                    amount_inr INTEGER NOT NULL,
+                    scans_added INTEGER NOT NULL,
+                    upi_id TEXT NOT NULL,
+                    utr TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL,
+                    paid_at TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
@@ -141,15 +166,32 @@ class AuthStore:
             )
             conn.commit()
 
-    def _row_to_user(self, row: sqlite3.Row) -> UserAccount:
+    def _row_to_user(self, row: Any) -> UserAccount:
+        plan = row["plan"]
         return UserAccount(
             user_id=row["user_id"],
             email=row["email"] or "",
             github_login=row["github_login"] or "",
-            plan=row["plan"],
+            plan=plan,
+            bonus_scans=int(row["bonus_scans"] or 0),
+            is_guest=(plan == "guest"),
             has_github_token=bool(row["github_token_enc"]),
             created_at=row["created_at"],
         )
+
+    def create_guest_user(self) -> UserAccount:
+        user_id = f"gst-{uuid.uuid4().hex[:10]}"
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (user_id, email, password_hash, github_login, github_token_enc, plan, bonus_scans, created_at)
+                VALUES (?, NULL, '', '', '', 'guest', 0, ?)
+                """,
+                (user_id, now),
+            )
+            conn.commit()
+        return UserAccount(user_id=user_id, plan="guest", is_guest=True, created_at=now)
 
     def register_email_user(self, email: str, password: str, plan: PlanName = "free") -> UserAccount:
         norm = email.strip().lower()
@@ -259,6 +301,7 @@ class AuthStore:
     def get_usage(self, user: UserAccount) -> UsageInfo:
         month = current_month()
         limits = PLAN_LIMITS[user.plan]
+        total_limit = limits["scans_per_month"] + user.bonus_scans
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT scans_used FROM usage WHERE user_id = ? AND month = ?",
@@ -268,7 +311,8 @@ class AuthStore:
         return UsageInfo(
             month=month,
             scans_used=used,
-            scans_limit=limits["scans_per_month"],
+            scans_limit=total_limit,
+            bonus_scans=user.bonus_scans,
             max_files=limits["max_files"],
             plan=user.plan,
         )
@@ -276,15 +320,17 @@ class AuthStore:
     def check_and_increment_usage(self, user: UserAccount) -> UsageInfo:
         month = current_month()
         limits = PLAN_LIMITS[user.plan]
+        total_limit = limits["scans_per_month"] + user.bonus_scans
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT scans_used FROM usage WHERE user_id = ? AND month = ?",
                 (user.user_id, month),
             ).fetchone()
             used = int(row["scans_used"]) if row else 0
-            if used >= limits["scans_per_month"]:
+            if used >= total_limit:
                 raise PermissionError(
-                    f"Monthly quota exceeded ({used}/{limits['scans_per_month']} scans on `{user.plan}` plan)."
+                    f"Scan limit reached ({used}/{total_limit} scans on `{user.plan}` plan). "
+                    "Top up +10 scans (INR 1,000) or +50 scans (INR 2,000) via UPI, or sign in with GitHub."
                 )
             if row:
                 conn.execute(
@@ -300,10 +346,98 @@ class AuthStore:
         return UsageInfo(
             month=month,
             scans_used=used + 1,
-            scans_limit=limits["scans_per_month"],
+            scans_limit=total_limit,
+            bonus_scans=user.bonus_scans,
             max_files=limits["max_files"],
             plan=user.plan,
         )
+
+    def add_scan_credits(
+        self,
+        user_id: str,
+        scans_to_add: int,
+        event_id: str = "",
+        provider: str = "upi",
+    ) -> UserAccount:
+        if scans_to_add <= 0:
+            raise ValueError("scans_to_add must be positive.")
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+            if not row:
+                raise ValueError(f"User not found: {user_id}")
+            if event_id:
+                existing = conn.execute(
+                    "SELECT event_id FROM billing_events WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone()
+                if existing:
+                    return self._row_to_user(row)
+                conn.execute(
+                    "INSERT INTO billing_events (event_id, provider, user_id, plan, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (event_id, provider, user_id, f"+{scans_to_add}_scans", now),
+                )
+            conn.execute(
+                "UPDATE users SET bonus_scans = bonus_scans + ? WHERE user_id = ?",
+                (scans_to_add, user_id),
+            )
+            conn.commit()
+            updated = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        return self._row_to_user(updated)
+
+    def create_upi_order(
+        self,
+        order_id: str,
+        user_id: str,
+        pack_id: str,
+        amount_inr: int,
+        scans_added: int,
+        upi_id: str,
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO upi_orders (
+                    order_id, user_id, pack_id, amount_inr, scans_added, upi_id, utr, status, created_at, paid_at
+                ) VALUES (?, ?, ?, ?, ?, ?, '', 'pending', ?, '')
+                """,
+                (order_id, user_id, pack_id, amount_inr, scans_added, upi_id, now),
+            )
+            conn.commit()
+
+    def get_upi_order(self, order_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM upi_orders WHERE order_id = ?", (order_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_upi_order_by_utr(self, utr: str) -> dict[str, Any] | None:
+        clean = utr.strip()
+        if not clean:
+            return None
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM upi_orders WHERE utr = ? AND status IN ('paid', 'pending_review')",
+                (clean,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def mark_upi_order_review(self, order_id: str, utr: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE upi_orders SET status = 'pending_review', utr = ? WHERE order_id = ?",
+                (utr.strip(), order_id),
+            )
+            conn.commit()
+
+    def mark_upi_order_paid(self, order_id: str, utr: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE upi_orders SET status = 'paid', utr = ?, paid_at = ? WHERE order_id = ?",
+                (utr, now, order_id),
+            )
+            conn.commit()
 
     def get_user_by_id(self, user_id: str) -> UserAccount | None:
         with self._lock, self._connect() as conn:

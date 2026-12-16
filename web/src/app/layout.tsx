@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Preflight — Pre-Ship Code & Live Auditor",
+  title: "Preflight — Pre-ship code verification",
   description:
-    "Minimalist pre-ship auditor: functional architecture map, static & vibe-bug checks, LangChain Q&A, and live verification.",
+    "Architecture mapping, static and production-readiness checks, codebase Q&A, and live route verification.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -24,7 +24,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-zinc-950 text-zinc-100 flex flex-col selection:bg-zinc-200 selection:text-zinc-950">
+      <body className="min-h-full bg-black text-zinc-100 flex flex-col selection:bg-zinc-200 selection:text-black">
         {children}
       </body>
     </html>

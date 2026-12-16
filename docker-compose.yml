@@ -12,6 +12,7 @@ services:
       - "8000:8000"
     environment:
       PREFLIGHT_DATA_DIR: /app/data
+      DATABASE_URL: ${DATABASE_URL:-}
       PREFLIGHT_REDIS_URL: redis://redis:6379/0
       PREFLIGHT_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
       PREFLIGHT_FRONTEND_URL: http://localhost:3000
@@ -44,6 +45,7 @@ services:
     command: ["preflight", "worker", "--redis-url", "redis://redis:6379/0", "--data-dir", "/app/data"]
     environment:
       PREFLIGHT_DATA_DIR: /app/data
+      DATABASE_URL: ${DATABASE_URL:-}
       PREFLIGHT_REDIS_URL: redis://redis:6379/0
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}

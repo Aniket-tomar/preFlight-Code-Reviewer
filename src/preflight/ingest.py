@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import fnmatch
 import os
 import re
@@ -179,17 +180,26 @@ def _safe_clone_github(url: str, dest_dir: Path, github_token: str = "") -> None
     clone_url = url.rstrip("/")
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GCM_INTERACTIVE"] = "never"
 
     token = (github_token or os.environ.get("GITHUB_TOKEN", "")).strip()
     if token:
-        # Pass via GIT_CONFIG_COUNT / header instead of embedding in URL logs
+        # GitHub Smart HTTP requires HTTP Basic `x-access-token:<token>`, not `Bearer`.
+        # Pass via GIT_CONFIG_COUNT / env so the token never appears in process args or logs.
+        b64 = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+        env["GIT_CONFIG_COUNT"] = "2"
+        env["GIT_CONFIG_KEY_0"] = "credential.helper"
+        env["GIT_CONFIG_VALUE_0"] = ""
+        env["GIT_CONFIG_KEY_1"] = "http.https://github.com/.extraheader"
+        env["GIT_CONFIG_VALUE_1"] = f"AUTHORIZATION: basic {b64}"
+    else:
         env["GIT_CONFIG_COUNT"] = "1"
-        env["GIT_CONFIG_KEY_0"] = "http.https://github.com/.extraheader"
-        env["GIT_CONFIG_VALUE_0"] = f"AUTHORIZATION: bearer {token}"
+        env["GIT_CONFIG_KEY_0"] = "credential.helper"
+        env["GIT_CONFIG_VALUE_0"] = ""
 
     try:
         subprocess.run(
-            ["git", "clone", "--depth", "1", "--single-branch", clone_url, str(dest_dir)],
+            ["git", "-c", "credential.helper=", "clone", "--depth", "1", "--single-branch", clone_url, str(dest_dir)],
             env=env,
             capture_output=True,
             text=True,

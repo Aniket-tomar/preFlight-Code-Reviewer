@@ -20,10 +20,16 @@ from pydantic import BaseModel, Field
 
 from preflight import __version__
 from preflight.auth import PLAN_LIMITS, AuthStore, UserAccount
+from preflight.db import is_postgres_url, resolve_database_url
 from preflight.billing import (
+    SCAN_PACKS,
     BillingProvider,
     CheckoutSessionResponse,
+    PackId,
+    UpiOrderResponse,
+    confirm_upi_payment,
     create_checkout_session,
+    create_upi_order,
     process_razorpay_webhook,
     process_stripe_webhook,
 )
@@ -35,11 +41,13 @@ from preflight.github_app import (
     list_user_repos,
     verify_github_webhook_signature,
 )
+from preflight.hardening import SlidingWindowRateLimiter, configured_rate_limit_rpm
 from preflight.ingest import detect_source_type
 from preflight.job_store import JobStore, ScanJob
 from preflight.live_probe import generate_verification_token
 from preflight.llm import build_chat_model, describe_env_llm, load_dotenv_defaults
 from preflight.models import ScanConfig, ScanReport
+from preflight.monitors import MonitorRule, MonitorStore, execute_monitor
 from preflight.qa import FindingExplanation, QAAnswer, answer_repo_question, explain_finding
 from preflight.queue import QueuedJobPayload, build_dispatcher
 from preflight.report import extract_repo_name
@@ -89,8 +97,31 @@ class ExplainFindingRequest(BaseModel):
     llm_api_key: str = ""
 
 
+class CreateMonitorRequest(BaseModel):
+    target: str = Field(..., min_length=1)
+    name: str = ""
+    live_url: str = ""
+    verify_token: str = ""
+    interval_minutes: int = Field(default=1440, ge=5, le=43200)
+    alert_threshold: int = Field(default=75, ge=0, le=100)
+    webhook_url: str = ""
+
+
+class ToggleMonitorRequest(BaseModel):
+    enabled: bool
+
+
 class CheckoutRequest(BaseModel):
     provider: BillingProvider = "sandbox"
+
+
+class CreateUpiOrderRequest(BaseModel):
+    pack_id: PackId = "pack_10"
+
+
+class ConfirmUpiOrderRequest(BaseModel):
+    order_id: str = Field(..., min_length=4)
+    utr: str = Field(default="", max_length=64)
 
 
 def _unique_report_dir(reports_root: Path, repo_name: str, job_id: str) -> Path:
@@ -134,6 +165,8 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
     db_path = base_dir / "jobs.db"
     store = JobStore(db_path)
     auth_store = AuthStore(db_path)
+    monitor_store = MonitorStore(db_path)
+    rate_limiter = SlidingWindowRateLimiter(max_requests=configured_rate_limit_rpm(), window_seconds=60)
     oauth_states: set[str] = set()
     dispatcher = build_dispatcher(store, redis_url=redis_url)
 
@@ -148,6 +181,24 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization"],
     )
+
+    @app.middleware("http")
+    async def hardening_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
+        if request.method == "POST" and request.url.path.startswith(
+            ("/api/scans", "/api/auth/", "/api/monitors")
+        ):
+            client_ip = request.client.host if request.client else "unknown"
+            allowed, retry_after = rate_limiter.allow(f"{client_ip}:{request.url.path.split('/')[2]}")
+            if not allowed:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": f"Rate limit exceeded. Retry in {retry_after}s."},
+                    headers={"Retry-After": str(retry_after)},
+                )
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        return response
 
     def _current_user(
         authorization: str | None = Header(default=None),
@@ -184,8 +235,16 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
         return job, report
 
     @app.get("/api/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__, "queue": dispatcher.mode}
+    def health() -> dict[str, object]:
+        db_url = resolve_database_url()
+        return {
+            "status": "ok",
+            "version": __version__,
+            "queue": dispatcher.mode,
+            "database": "postgres" if is_postgres_url(db_url) else "sqlite",
+            "sqlite_wal": not is_postgres_url(db_url),
+            "rate_limit_rpm": rate_limiter.max_requests,
+        }
 
     @app.get("/api/llm/status")
     def llm_status() -> dict:
@@ -207,7 +266,21 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
             "billing_mode": os.environ.get("PREFLIGHT_BILLING_MODE", "sandbox"),
             "stripe_enabled": bool(os.environ.get("STRIPE_SECRET_KEY") and os.environ.get("STRIPE_PRO_PRICE_ID")),
             "razorpay_enabled": bool(os.environ.get("RAZORPAY_KEY_ID") and os.environ.get("RAZORPAY_KEY_SECRET")),
+            "upi_enabled": True,
+            "upi_id": os.environ.get("PREFLIGHT_UPI_ID", "preflight@upi"),
             "plans": PLAN_LIMITS,
+            "scan_packs": list(SCAN_PACKS.values()),
+        }
+
+    @app.post("/api/auth/guest")
+    def auth_guest(response: Response) -> dict:
+        user = auth_store.create_guest_user()
+        token = auth_store.create_session(user.user_id)
+        _set_session_cookie(response, token)
+        return {
+            "user": user.model_dump(mode="json"),
+            "usage": auth_store.get_usage(user).model_dump(mode="json"),
+            "token": token,
         }
 
     @app.post("/api/auth/register")
@@ -293,10 +366,24 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
 
         login = str(gh_user.get("login", ""))
         email = str(gh_user.get("email") or "")
+        if not email:
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    emails_resp = client.get(
+                        "https://api.github.com/user/emails",
+                        headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"},
+                    )
+                    if emails_resp.status_code == 200:
+                        for item in emails_resp.json():
+                            if item.get("primary") and item.get("verified") and item.get("email"):
+                                email = str(item["email"])
+                                break
+            except httpx.HTTPError:
+                pass
         user = auth_store.upsert_github_user(login, access_token, email=email)
         session_token = auth_store.create_session(user.user_id)
         frontend = os.environ.get("PREFLIGHT_FRONTEND_URL", "http://localhost:3000").rstrip("/")
-        resp = RedirectResponse(frontend)
+        resp = RedirectResponse(f"{frontend}/#token={session_token}")
         _set_session_cookie(resp, session_token)
         return resp
 
@@ -570,6 +657,56 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
         return {"deleted": True}
 
     # --- Billing & Plan Upgrade Endpoints ---
+    @app.get("/api/billing/packs")
+    def list_billing_packs() -> dict:
+        return {
+            "packs": list(SCAN_PACKS.values()),
+            "upi_id": os.environ.get("PREFLIGHT_UPI_ID", "preflight@upi"),
+            "payee_name": os.environ.get("PREFLIGHT_UPI_PAYEE", "Preflight Audit"),
+            "billing_mode": os.environ.get("PREFLIGHT_BILLING_MODE", "sandbox"),
+        }
+
+    @app.post("/api/billing/upi/create", response_model=UpiOrderResponse)
+    def billing_upi_create(
+        req: CreateUpiOrderRequest,
+        authorization: str | None = Header(default=None),
+        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    ) -> UpiOrderResponse:
+        user = _current_user(authorization, session_cookie)
+        if not user:
+            raise HTTPException(status_code=401, detail="Continue as Guest or sign in first to buy scan credits.")
+        frontend_url = os.environ.get("PREFLIGHT_FRONTEND_URL", "http://localhost:3000")
+        try:
+            return create_upi_order(user, req.pack_id, auth_store, frontend_url=frontend_url)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"UPI payment link request failed: {exc}") from exc
+
+    @app.post("/api/billing/upi/confirm")
+    def billing_upi_confirm(
+        req: ConfirmUpiOrderRequest,
+        authorization: str | None = Header(default=None),
+        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    ) -> dict:
+        user = _current_user(authorization, session_cookie)
+        if not user:
+            raise HTTPException(status_code=401, detail="Continue as Guest or sign in first to confirm payment.")
+        try:
+            result = confirm_upi_payment(user, req.order_id, req.utr, auth_store)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        fresh_user = _current_user(authorization, session_cookie) or user
+        return {
+            **result,
+            "user": fresh_user.model_dump(mode="json"),
+            "usage": auth_store.get_usage(fresh_user).model_dump(mode="json"),
+        }
+
     @app.post("/api/billing/checkout", response_model=CheckoutSessionResponse)
     def billing_checkout(
         req: CheckoutRequest,
@@ -636,6 +773,103 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
             return res.model_dump(mode="json")
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"PR audit failed: {exc}") from exc
+
+    # --- Phase 4: Scheduled Monitors & Drift Alerts ---
+    @app.get("/api/monitors")
+    def list_monitors(
+        authorization: str | None = Header(default=None),
+        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    ) -> dict:
+        user = _current_user(authorization, session_cookie)
+        if _is_auth_required() and user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        monitors = monitor_store.list_monitors(user_id=user.user_id if user else None)
+        alerts = monitor_store.list_alerts(limit=30)
+        if user:
+            owned_ids = {m.monitor_id for m in monitors}
+            alerts = [a for a in alerts if a.monitor_id in owned_ids]
+        return {
+            "monitors": [m.model_dump(mode="json") for m in monitors],
+            "alerts": [a.model_dump(mode="json") for a in alerts],
+        }
+
+    @app.post("/api/monitors", status_code=201, response_model=MonitorRule)
+    def create_monitor(
+        req: CreateMonitorRequest,
+        authorization: str | None = Header(default=None),
+        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    ) -> MonitorRule:
+        user = _current_user(authorization, session_cookie)
+        if _is_auth_required() and user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        try:
+            return monitor_store.create_monitor(
+                target=req.target,
+                name=req.name,
+                live_url=req.live_url,
+                verify_token=req.verify_token,
+                interval_minutes=req.interval_minutes,
+                alert_threshold=req.alert_threshold,
+                webhook_url=req.webhook_url,
+                user_id=user.user_id if user else "",
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/monitors/{monitor_id}/run")
+    def run_monitor_now(
+        monitor_id: str,
+        authorization: str | None = Header(default=None),
+        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    ) -> dict:
+        user = _current_user(authorization, session_cookie)
+        mon = monitor_store.get_monitor(monitor_id)
+        if not mon or (mon.user_id and user and mon.user_id != user.user_id):
+            raise HTTPException(status_code=404, detail="Monitor not found.")
+        gh_token = auth_store.get_github_token(user.user_id) if user else ""
+        try:
+            updated_mon, job, alert = execute_monitor(
+                mon,
+                store=store,
+                monitor_store=monitor_store,
+                reports_root=reports_root,
+                github_token=gh_token,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Monitor run failed: {exc}") from exc
+        return {
+            "monitor": updated_mon.model_dump(mode="json"),
+            "job": job.model_dump(mode="json"),
+            "alert": alert.model_dump(mode="json") if alert else None,
+        }
+
+    @app.post("/api/monitors/{monitor_id}/toggle", response_model=MonitorRule)
+    def toggle_monitor(
+        monitor_id: str,
+        req: ToggleMonitorRequest,
+        authorization: str | None = Header(default=None),
+        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    ) -> MonitorRule:
+        user = _current_user(authorization, session_cookie)
+        mon = monitor_store.get_monitor(monitor_id)
+        if not mon or (mon.user_id and user and mon.user_id != user.user_id):
+            raise HTTPException(status_code=404, detail="Monitor not found.")
+        updated = monitor_store.set_enabled(monitor_id, req.enabled)
+        assert updated is not None
+        return updated
+
+    @app.delete("/api/monitors/{monitor_id}")
+    def delete_monitor(
+        monitor_id: str,
+        authorization: str | None = Header(default=None),
+        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    ) -> dict[str, bool]:
+        user = _current_user(authorization, session_cookie)
+        mon = monitor_store.get_monitor(monitor_id)
+        if not mon or (mon.user_id and user and mon.user_id != user.user_id):
+            raise HTTPException(status_code=404, detail="Monitor not found.")
+        monitor_store.delete_monitor(monitor_id)
+        return {"deleted": True}
 
     return app
 

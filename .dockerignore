@@ -1,0 +1,14 @@
+.git
+.venv
+.preflight-data
+.pytest_cache
+__pycache__
+*.pyc
+*-report
+.env
+.env.*
+!.env.example
+web
+tests
+docs/*.pdf
+docs/*.html

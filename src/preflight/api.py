@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
 import secrets
 import shutil
+import time
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -41,7 +44,11 @@ from preflight.github_app import (
     list_user_repos,
     verify_github_webhook_signature,
 )
-from preflight.hardening import SlidingWindowRateLimiter, configured_rate_limit_rpm
+from preflight.hardening import (
+    SlidingWindowRateLimiter,
+    configured_ai_rate_limit_rpm,
+    configured_rate_limit_rpm,
+)
 from preflight.ingest import detect_source_type
 from preflight.job_store import JobStore, ScanJob
 from preflight.live_probe import generate_verification_token
@@ -154,6 +161,27 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
+def _sign_oauth_state(secret: str, ts: int, nonce: str) -> str:
+    msg = f"{ts}.{nonce}".encode("utf-8")
+    sig = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()[:24]
+    return f"{ts}.{nonce}.{sig}"
+
+
+def _verify_oauth_state(secret: str, state: str, ttl_s: int = 600) -> bool:
+    parts = state.split(".")
+    if len(parts) != 3:
+        return False
+    ts_s, nonce, sig = parts
+    try:
+        ts = int(ts_s)
+    except ValueError:
+        return False
+    if abs(int(time.time()) - ts) > ttl_s:
+        return False
+    expected = _sign_oauth_state(secret, ts, nonce).split(".")[2]
+    return hmac.compare_digest(expected, sig)
+
+
 def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> FastAPI:
     load_dotenv_defaults()
     base_dir = (data_dir or Path(os.environ.get("PREFLIGHT_DATA_DIR", ".preflight-data"))).resolve()
@@ -167,6 +195,7 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
     auth_store = AuthStore(db_path)
     monitor_store = MonitorStore(db_path)
     rate_limiter = SlidingWindowRateLimiter(max_requests=configured_rate_limit_rpm(), window_seconds=60)
+    ai_rate_limiter = SlidingWindowRateLimiter(max_requests=configured_ai_rate_limit_rpm(), window_seconds=60)
     oauth_states: set[str] = set()
     dispatcher = build_dispatcher(store, redis_url=redis_url)
 
@@ -184,17 +213,25 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
 
     @app.middleware("http")
     async def hardening_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
-        if request.method == "POST" and request.url.path.startswith(
-            ("/api/scans", "/api/auth/", "/api/monitors")
-        ):
+        if request.method == "POST":
             client_ip = request.client.host if request.client else "unknown"
-            allowed, retry_after = rate_limiter.allow(f"{client_ip}:{request.url.path.split('/')[2]}")
-            if not allowed:
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": f"Rate limit exceeded. Retry in {retry_after}s."},
-                    headers={"Retry-After": str(retry_after)},
-                )
+            path = request.url.path
+            if path.startswith("/api/scans/") and (path.endswith("/ask") or path.endswith("/explain")):
+                allowed, retry_after = ai_rate_limiter.allow(f"{client_ip}:ai")
+                if not allowed:
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": f"Ask AI rate limit exceeded (max {ai_rate_limiter.max_requests}/min). Retry in {retry_after}s."},
+                        headers={"Retry-After": str(retry_after)},
+                    )
+            elif path.startswith(("/api/scans", "/api/auth/", "/api/monitors")):
+                allowed, retry_after = rate_limiter.allow(f"{client_ip}:{path.split('/')[2]}")
+                if not allowed:
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": f"Rate limit exceeded. Retry in {retry_after}s."},
+                        headers={"Retry-After": str(retry_after)},
+                    )
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -224,7 +261,7 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
 
     def _load_completed_report(job_id: str, user: UserAccount | None) -> tuple[ScanJob, ScanReport]:
         job = store.get_job(job_id)
-        if not job or (job.user_id and user and job.user_id != user.user_id):
+        if not job or (job.user_id and (not user or job.user_id != user.user_id)):
             raise HTTPException(status_code=404, detail="Scan job not found.")
         if job.status != "done" or not job.report_dir:
             raise HTTPException(status_code=400, detail="Scan is not completed yet.")
@@ -244,6 +281,7 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
             "database": "postgres" if is_postgres_url(db_url) else "sqlite",
             "sqlite_wal": not is_postgres_url(db_url),
             "rate_limit_rpm": rate_limiter.max_requests,
+            "ai_rate_limit_rpm": ai_rate_limiter.max_requests,
         }
 
     @app.get("/api/llm/status")
@@ -328,34 +366,53 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
     @app.get("/api/auth/github/login")
     def github_oauth_login(request: Request) -> RedirectResponse:
         client_id = os.environ.get("GITHUB_CLIENT_ID", "").strip()
-        if not client_id:
+        client_secret = os.environ.get("GITHUB_CLIENT_SECRET", "").strip()
+        if not client_id or not client_secret:
             raise HTTPException(status_code=501, detail="GitHub OAuth is not configured (set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET).")
-        state = secrets.token_urlsafe(16)
-        oauth_states.add(state)
-        callback_url = str(request.url_for("github_oauth_callback"))
+        state = _sign_oauth_state(client_secret, int(time.time()), secrets.token_urlsafe(12))
+        callback_url = os.environ.get("GITHUB_REDIRECT_URI", "").strip() or str(request.url_for("github_oauth_callback"))
         params = urlencode({"client_id": client_id, "redirect_uri": callback_url, "scope": "repo read:user user:email", "state": state})
         return RedirectResponse(f"https://github.com/login/oauth/authorize?{params}")
 
     @app.get("/api/auth/github/callback")
-    def github_oauth_callback(code: str = "", state: str = "") -> RedirectResponse:
+    def github_oauth_callback(
+        request: Request,
+        code: str = "",
+        state: str = "",
+        error: str = "",
+        error_description: str = "",
+    ) -> RedirectResponse:
         client_id = os.environ.get("GITHUB_CLIENT_ID", "").strip()
         client_secret = os.environ.get("GITHUB_CLIENT_SECRET", "").strip()
+        frontend = os.environ.get("PREFLIGHT_FRONTEND_URL", "http://localhost:3000").rstrip("/")
         if not client_id or not client_secret:
             raise HTTPException(status_code=501, detail="GitHub OAuth is not configured.")
-        if not state or state not in oauth_states:
+        if error:
+            msg = error_description or error
+            return RedirectResponse(f"{frontend}/audit?{urlencode({'oauth_error': msg})}")
+        if not state or not _verify_oauth_state(client_secret, state):
             raise HTTPException(status_code=400, detail="Invalid OAuth state.")
-        oauth_states.discard(state)
+        if not code:
+            return RedirectResponse(f"{frontend}/audit?{urlencode({'oauth_error': 'Missing GitHub authorization code.'})}")
 
+        callback_url = os.environ.get("GITHUB_REDIRECT_URI", "").strip() or str(request.url_for("github_oauth_callback"))
         with httpx.Client(timeout=10.0) as client:
             tok_resp = client.post(
                 "https://github.com/login/oauth/access_token",
                 headers={"Accept": "application/json"},
-                json={"client_id": client_id, "client_secret": client_secret, "code": code},
+                json={
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "code": code,
+                    "redirect_uri": callback_url,
+                },
             )
             tok_resp.raise_for_status()
-            access_token = tok_resp.json().get("access_token", "")
+            tok_data = tok_resp.json()
+            access_token = tok_data.get("access_token", "")
             if not access_token:
-                raise HTTPException(status_code=400, detail="Failed to obtain GitHub access token.")
+                gh_err = tok_data.get("error_description") or tok_data.get("error") or "Failed to obtain GitHub access token."
+                return RedirectResponse(f"{frontend}/audit?{urlencode({'oauth_error': str(gh_err)})}")
 
             user_resp = client.get(
                 "https://api.github.com/user",
@@ -562,7 +619,7 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
     ) -> JSONResponse:
         user = _current_user(authorization, session_cookie)
         job = store.get_job(job_id)
-        if not job or (job.user_id and user and job.user_id != user.user_id):
+        if not job or (job.user_id and (not user or job.user_id != user.user_id)):
             raise HTTPException(status_code=404, detail="Scan job not found.")
 
         payload: dict = {"job": job.model_dump(mode="json"), "report": None}
@@ -572,10 +629,42 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
                 payload["report"] = json.loads(report_json.read_text(encoding="utf-8"))
         return JSONResponse(payload)
 
+    def _read_qa_cache(report_dir: str, cache_key: str) -> dict | None:
+        cache_path = Path(report_dir) / "qa_cache.json"
+        if not cache_path.is_file():
+            return None
+        try:
+            data = json.loads(cache_path.read_text(encoding="utf-8"))
+            entry = data.get(cache_key)
+            return entry if isinstance(entry, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _write_qa_cache(report_dir: str, cache_key: str, value: dict) -> None:
+        cache_path = Path(report_dir) / "qa_cache.json"
+        try:
+            data = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
+            if not isinstance(data, dict):
+                data = {}
+            data[cache_key] = value
+            cache_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+
+    def _enforce_server_ai_quota(user: UserAccount | None, request: Request) -> None:
+        client_ip = request.client.host if request.client else "unknown"
+        uid = user.user_id if user else f"anon:{client_ip}"
+        plan = user.plan if user else "guest"
+        try:
+            auth_store.check_and_increment_ai_usage(uid, plan=plan)
+        except PermissionError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+
     @app.post("/api/scans/{job_id}/ask", response_model=QAAnswer)
     def ask_scan_question(
         job_id: str,
         req: AskQuestionRequest,
+        request: Request,
         authorization: str | None = Header(default=None),
         session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
     ) -> QAAnswer:
@@ -584,10 +673,25 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
         ctx_path = Path(job.report_dir) / "context_index.json"
         ctx_index = json.loads(ctx_path.read_text(encoding="utf-8")) if ctx_path.is_file() else {}
 
-        resolved = build_chat_model(req.llm_provider, req.llm_model, api_key=req.llm_api_key)
+        resolved = build_chat_model(
+            req.llm_provider,
+            req.llm_model,
+            api_key=req.llm_api_key,
+            max_output_tokens=700,
+        )
         llm_label = f"{resolved[0].provider}:{resolved[0].model}" if resolved else ""
         chat_model = resolved[1] if resolved else None
-        return answer_repo_question(
+
+        norm_q = " ".join(req.question.strip().lower().split())
+        cache_key = hashlib.sha256(f"ask:{llm_label or 'det'}:{norm_q}".encode("utf-8")).hexdigest()
+        if chat_model is not None:
+            cached = _read_qa_cache(job.report_dir, cache_key)
+            if cached:
+                return QAAnswer.model_validate(cached)
+            if not req.llm_api_key.strip():
+                _enforce_server_ai_quota(user, request)
+
+        ans = answer_repo_question(
             req.question,
             report,
             ctx_index,
@@ -595,12 +699,16 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
             llm_label=llm_label,
             requested_provider=req.llm_provider,
         )
+        if ans.used_llm:
+            _write_qa_cache(job.report_dir, cache_key, ans.model_dump(mode="json"))
+        return ans
 
     @app.post("/api/scans/{job_id}/findings/{finding_id}/explain", response_model=FindingExplanation)
     def explain_scan_finding(
         job_id: str,
         finding_id: str,
         req: ExplainFindingRequest,
+        request: Request,
         authorization: str | None = Header(default=None),
         session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
     ) -> FindingExplanation:
@@ -612,10 +720,24 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
 
         ctx_path = Path(job.report_dir) / "context_index.json"
         ctx_index = json.loads(ctx_path.read_text(encoding="utf-8")) if ctx_path.is_file() else {}
-        resolved = build_chat_model(req.llm_provider, req.llm_model, api_key=req.llm_api_key)
+        resolved = build_chat_model(
+            req.llm_provider,
+            req.llm_model,
+            api_key=req.llm_api_key,
+            max_output_tokens=700,
+        )
         llm_label = f"{resolved[0].provider}:{resolved[0].model}" if resolved else ""
         chat_model = resolved[1] if resolved else None
-        return explain_finding(
+
+        cache_key = hashlib.sha256(f"explain:{llm_label or 'det'}:{finding_id}".encode("utf-8")).hexdigest()
+        if chat_model is not None:
+            cached = _read_qa_cache(job.report_dir, cache_key)
+            if cached:
+                return FindingExplanation.model_validate(cached)
+            if not req.llm_api_key.strip():
+                _enforce_server_ai_quota(user, request)
+
+        exp = explain_finding(
             finding,
             report,
             ctx_index,
@@ -623,6 +745,9 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
             llm_label=llm_label,
             requested_provider=req.llm_provider,
         )
+        if exp.used_llm:
+            _write_qa_cache(job.report_dir, cache_key, exp.model_dump(mode="json"))
+        return exp
 
     @app.get("/api/scans/{job_id}/diff/{prev_job_id}", response_model=ScanDiff)
     def diff_scans(

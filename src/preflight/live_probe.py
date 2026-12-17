@@ -366,6 +366,24 @@ def run_live_probes(
                                 evidence=f"HTTP 200 ({ctype})",
                             )
                         )
+                    cache_hdr = resp.headers.get("cache-control", "").lower()
+                    if resp.status_code == 200 and "json" in ctype and ("public" in cache_hdr or "s-maxage" in cache_hdr):
+                        findings.append(
+                            Finding(
+                                id=make_finding_id("LIVE-UNSAFE-CACHE-HEADER", r.path, r.line),
+                                category=Category.LIVE_SECURITY,
+                                severity=Severity.HIGH,
+                                file=r.file,
+                                line_start=r.line,
+                                line_end=r.line,
+                                rule="LIVE-UNSAFE-CACHE-HEADER",
+                                title=f"API Route `GET {r.path}` Uses Shared Cache Header (`{cache_hdr}`)",
+                                message="Marking JSON API responses `public` or `s-maxage` risks serving one user's or tenant's data to another user via CDN.",
+                                fix_suggestion="Set `Cache-Control: private, no-store` on user- or tenant-specific API responses.",
+                                source="live_probe",
+                                evidence=cache_hdr[:140],
+                            )
+                        )
                 except httpx.HTTPError:
                     continue
 
@@ -436,6 +454,24 @@ def run_live_probes(
                                         evidence=mask_secret(val),
                                     )
                                 )
+                    if scanned_js <= 3 and not full_js_url.endswith(".map"):
+                        map_url = f"{full_js_url}.map"
+                        map_resp = client.get(map_url)
+                        probes_run += 1
+                        if map_resp.status_code == 200 and '"mappings"' in map_resp.text and '"sources"' in map_resp.text:
+                            findings.append(
+                                Finding(
+                                    id=make_finding_id("LIVE-EXPOSED-SOURCEMAP", map_url, 1),
+                                    category=Category.LIVE_SECURITY,
+                                    severity=Severity.MEDIUM,
+                                    file=map_url,
+                                    rule="LIVE-EXPOSED-SOURCEMAP",
+                                    title="Publicly Accessible Production JavaScript Source Map",
+                                    message=f"`{map_url}` exposes unminified frontend source code in production.",
+                                    fix_suggestion="Upload source maps privately to your error tracker (e.g., Sentry) and do not serve `.map` files publicly.",
+                                    source="live_probe",
+                                )
+                            )
                 except httpx.HTTPError:
                     continue
 

@@ -235,7 +235,7 @@ export function ScanForm({
         {/* Primary Editorial Column */}
         <form onSubmit={handleSubmit} className="space-y-8">
           <div className="space-y-3">
-            <h1 className="text-3xl font-normal tracking-[-0.025em] leading-[1.15] text-white sm:text-4xl">
+            <h1 className="font-serif text-4xl font-medium tracking-[-0.02em] leading-[1.08] text-white sm:text-5xl">
               Pre-ship verification for code and live routes
             </h1>
             <p className="max-w-xl text-sm leading-6 text-zinc-400">
@@ -263,7 +263,7 @@ export function ScanForm({
                   }}
                   className={`inline-flex h-10 items-center gap-2 border-b-2 text-sm transition-colors ${
                     mode === key
-                      ? "border-white font-medium text-white"
+                      ? "border-[#5c487d] font-medium text-white"
                       : "border-transparent font-normal text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
@@ -283,10 +283,10 @@ export function ScanForm({
                   }}
                   onDragLeave={() => setDragging(false)}
                   onDrop={handleDrop}
-                  className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors ${
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center backdrop-blur-sm transition-colors ${
                     dragging
-                      ? "border-white/30 bg-[#141417]"
-                      : "border-white/10 bg-[#0a0a0c] hover:border-white/20"
+                      ? "border-[#5c487d] bg-[#1a1726]"
+                      : "border-white/12 bg-[#0f0d1a]/90 hover:border-white/25"
                   }`}
                 >
                   <Upload className="mb-2 h-4 w-4 text-zinc-400" strokeWidth={1.5} />
@@ -307,7 +307,7 @@ export function ScanForm({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-6 text-sm font-medium text-black transition-colors hover:bg-zinc-200 disabled:opacity-50"
+                    className="inline-flex h-11 items-center gap-2 rounded-lg bg-[#5c487d] px-6 text-sm font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-[#6b5590] disabled:opacity-50"
                   >
                     <span>{submitting ? "Starting..." : "Run audit"}</span>
                     <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
@@ -369,12 +369,12 @@ export function ScanForm({
                         ? "https://github.com/owner/repository"
                         : "C:\\Projects\\my-app or https://staging.example.com"
                     }
-                    className="h-11 flex-1 rounded-lg border border-white/10 bg-[#0a0a0c] px-4 text-sm text-zinc-100 placeholder-zinc-500 focus:border-white/25 focus:outline-none"
+                    className="h-11 flex-1 rounded-lg border border-white/12 bg-[#0f0d1a]/90 px-4 text-sm text-zinc-100 placeholder-zinc-500 backdrop-blur-sm focus:border-white/30 focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-white px-6 text-sm font-medium text-black transition-colors hover:bg-zinc-200 disabled:opacity-50"
+                    className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#5c487d] px-6 text-sm font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-[#6b5590] disabled:opacity-50"
                   >
                     <span>{submitting ? "Starting..." : "Run audit"}</span>
                     <ArrowRight className="h-4 w-4" strokeWidth={1.5} />

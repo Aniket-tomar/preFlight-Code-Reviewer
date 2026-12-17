@@ -3,12 +3,76 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
+import httpx
+
 from preflight.checks import make_finding_id
 from preflight.models import Category, Finding, RepoMap, Severity
+
+
+def _exact_version(spec: str) -> str:
+    m = re.match(r"^(?:==|~|\^)?\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)", spec.strip())
+    return m.group(1) if m else ""
+
+
+def _run_osv_batch(
+    repo_map: RepoMap,
+    http_client: httpx.Client | None = None,
+) -> tuple[list[Finding], bool]:
+    """Query OSV.dev batch API for pinned PyPI/npm packages without requiring local audit CLIs."""
+    queries: list[dict] = []
+    dep_meta: list[tuple[str, str, str]] = []
+    for d in repo_map.dependencies:
+        if d.ecosystem not in {"python", "node"}:
+            continue
+        ver = _exact_version(d.spec)
+        if not ver:
+            continue
+        eco = "PyPI" if d.ecosystem == "python" else "npm"
+        queries.append({"package": {"name": d.name, "ecosystem": eco}, "version": ver})
+        dep_meta.append((d.name, ver, d.source_file or "dependencies"))
+        if len(queries) >= 30:
+            break
+
+    if not queries:
+        return [], False
+
+    owns = http_client is None
+    client = http_client or httpx.Client(timeout=5.0)
+    try:
+        resp = client.post("https://api.osv.dev/v1/querybatch", json={"queries": queries})
+        resp.raise_for_status()
+        results = resp.json().get("results", [])
+        out: list[Finding] = []
+        for (pkg, ver, src), res in zip(dep_meta, results):
+            for vuln in res.get("vulns", [])[:3]:
+                vid = str(vuln.get("id", "OSV-CVE"))
+                rule = f"OSV-{vid}"
+                out.append(
+                    Finding(
+                        id=make_finding_id(rule, src, 1),
+                        category=Category.DEPENDENCIES,
+                        severity=Severity.HIGH,
+                        file=src,
+                        line_start=1,
+                        line_end=1,
+                        rule=rule,
+                        title=f"Known Vulnerability in `{pkg}=={ver}` ({vid})",
+                        message=f"OSV.dev advisory `{vid}` affects `{pkg}` version `{ver}`.",
+                        fix_suggestion=f"Upgrade `{pkg}` to a patched release in `{src}`.",
+                        source="tool:osv-api",
+                    )
+                )
+        return out, True
+    except (httpx.HTTPError, ValueError, KeyError):
+        return [], False
+    finally:
+        if owns:
+            client.close()
 
 
 def _run_pip_audit(root: Path) -> tuple[list[Finding], bool]:
@@ -138,5 +202,9 @@ def run_dependency_checks(
         if na_ran:
             tools_used.append("npm-audit")
             findings.extend(na_findings)
+        osv_findings, osv_ran = _run_osv_batch(repo_map)
+        if osv_ran:
+            tools_used.append("osv-api")
+            findings.extend(osv_findings)
 
     return findings, tools_used

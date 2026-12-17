@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
 :root {
-  --background: #000000;
-  --surface: #0a0a0c;
-  --surface-raised: #141417;
+  --background: #13111c;
+  --surface: #0f0d1a;
+  --surface-raised: #1a1726;
   --foreground: #f4f4f5;
   --foreground-secondary: #a1a1a6;
   --foreground-muted: #71717a;
@@ -33,6 +33,26 @@
   --color-ring: var(--ring);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-serif: var(--font-serif);
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 5.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow {
+    animation: none;
+  }
 }
 
 html {

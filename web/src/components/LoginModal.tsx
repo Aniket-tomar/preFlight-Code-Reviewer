@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, ChevronDown, Loader2, Shield, UserCheck, X } from "lucide-react";
+import { ArrowRight, ChevronDown, Loader2, UserCheck, X } from "lucide-react";
 import FadeContent from "@/components/FadeContent";
+import { PreflightLogo } from "@/components/PreflightLogo";
 import { getApiBase, loginAsGuest, loginEmail, registerEmail } from "@/lib/api";
 import type { UsageInfo, UserAccount } from "@/lib/types";
 
@@ -12,6 +13,7 @@ interface LoginModalProps {
   onAuthenticated: (payload: { user: UserAccount; usage: UsageInfo }) => void;
   githubOAuthEnabled: boolean;
   canDismiss?: boolean;
+  initialError?: string;
 }
 
 export function LoginModal({
@@ -20,6 +22,7 @@ export function LoginModal({
   onAuthenticated,
   githubOAuthEnabled,
   canDismiss = true,
+  initialError = "",
 }: LoginModalProps) {
   const [guestLoading, setGuestLoading] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
@@ -126,7 +129,7 @@ export function LoginModal({
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-xs text-zinc-400">
-                <Shield className="h-4 w-4 text-zinc-300" strokeWidth={1.5} />
+                <PreflightLogo size={20} />
                 <span>Preflight access</span>
               </div>
               <h2
@@ -202,9 +205,9 @@ export function LoginModal({
             </div>
           )}
 
-          {error && (
+          {(error || initialError) && (
             <div className="mt-4 rounded-lg border border-red-900/60 bg-red-950/20 px-3.5 py-2.5 text-xs text-red-300">
-              {error}
+              {error || initialError}
             </div>
           )}
 

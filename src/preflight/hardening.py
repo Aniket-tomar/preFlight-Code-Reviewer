@@ -44,3 +44,16 @@ def configured_rate_limit_rpm() -> int:
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return 0
     return 60
+
+
+def configured_ai_rate_limit_rpm() -> int:
+    """Dedicated stricter rate limit for Ask AI / Explain endpoints (default 5 req/min)."""
+    raw = os.environ.get("PREFLIGHT_AI_RATE_LIMIT_PER_MIN", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return 5
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return 0
+    return 5

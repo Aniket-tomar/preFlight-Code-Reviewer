@@ -21,9 +21,9 @@ from preflight.db import DatabaseConnection, open_db
 PlanName = Literal["guest", "free", "pro"]
 
 PLAN_LIMITS: dict[PlanName, dict[str, int]] = {
-    "guest": {"scans_per_month": 3, "max_files": 150},
-    "free": {"scans_per_month": 10, "max_files": 150},
-    "pro": {"scans_per_month": 200, "max_files": 500},
+    "guest": {"scans_per_month": 3, "max_files": 150, "ai_calls_per_month": 10},
+    "free": {"scans_per_month": 10, "max_files": 150, "ai_calls_per_month": 25},
+    "pro": {"scans_per_month": 200, "max_files": 500, "ai_calls_per_month": 300},
 }
 
 
@@ -43,6 +43,8 @@ class UsageInfo(BaseModel):
     scans_used: int
     scans_limit: int
     bonus_scans: int = 0
+    ai_used: int = 0
+    ai_limit: int = 25
     max_files: int
     plan: PlanName
 
@@ -149,10 +151,15 @@ class AuthStore:
                     user_id TEXT NOT NULL,
                     month TEXT NOT NULL,
                     scans_used INTEGER NOT NULL DEFAULT 0,
+                    ai_used INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (user_id, month)
                 )
                 """
             )
+            if conn.backend == "sqlite":
+                usage_cols = {r["name"] for r in conn.execute("PRAGMA table_info(usage)").fetchall()}
+                if "ai_used" not in usage_cols:
+                    conn.execute("ALTER TABLE usage ADD COLUMN ai_used INTEGER NOT NULL DEFAULT 0")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS billing_events (
@@ -302,17 +309,21 @@ class AuthStore:
         month = current_month()
         limits = PLAN_LIMITS[user.plan]
         total_limit = limits["scans_per_month"] + user.bonus_scans
+        ai_limit = limits["ai_calls_per_month"]
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT scans_used FROM usage WHERE user_id = ? AND month = ?",
+                "SELECT scans_used, ai_used FROM usage WHERE user_id = ? AND month = ?",
                 (user.user_id, month),
             ).fetchone()
         used = int(row["scans_used"]) if row else 0
+        ai_used = int(row["ai_used"]) if row else 0
         return UsageInfo(
             month=month,
             scans_used=used,
             scans_limit=total_limit,
             bonus_scans=user.bonus_scans,
+            ai_used=ai_used,
+            ai_limit=ai_limit,
             max_files=limits["max_files"],
             plan=user.plan,
         )
@@ -321,12 +332,14 @@ class AuthStore:
         month = current_month()
         limits = PLAN_LIMITS[user.plan]
         total_limit = limits["scans_per_month"] + user.bonus_scans
+        ai_limit = limits["ai_calls_per_month"]
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT scans_used FROM usage WHERE user_id = ? AND month = ?",
+                "SELECT scans_used, ai_used FROM usage WHERE user_id = ? AND month = ?",
                 (user.user_id, month),
             ).fetchone()
             used = int(row["scans_used"]) if row else 0
+            ai_used = int(row["ai_used"]) if row else 0
             if used >= total_limit:
                 raise PermissionError(
                     f"Scan limit reached ({used}/{total_limit} scans on `{user.plan}` plan). "
@@ -339,7 +352,7 @@ class AuthStore:
                 )
             else:
                 conn.execute(
-                    "INSERT INTO usage (user_id, month, scans_used) VALUES (?, ?, 1)",
+                    "INSERT INTO usage (user_id, month, scans_used, ai_used) VALUES (?, ?, 1, 0)",
                     (user.user_id, month),
                 )
             conn.commit()
@@ -348,8 +361,47 @@ class AuthStore:
             scans_used=used + 1,
             scans_limit=total_limit,
             bonus_scans=user.bonus_scans,
+            ai_used=ai_used,
+            ai_limit=ai_limit,
             max_files=limits["max_files"],
             plan=user.plan,
+        )
+
+    def check_and_increment_ai_usage(self, user_id: str, plan: PlanName = "guest") -> UsageInfo:
+        month = current_month()
+        limits = PLAN_LIMITS[plan]
+        ai_limit = limits["ai_calls_per_month"]
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT scans_used, ai_used FROM usage WHERE user_id = ? AND month = ?",
+                (user_id, month),
+            ).fetchone()
+            scans_used = int(row["scans_used"]) if row else 0
+            ai_used = int(row["ai_used"]) if row else 0
+            if ai_used >= ai_limit:
+                raise PermissionError(
+                    f"Monthly Ask AI limit reached ({ai_used}/{ai_limit} queries on `{plan}` plan). "
+                    "Supply your own BYOK API key or upgrade to Pro."
+                )
+            if row:
+                conn.execute(
+                    "UPDATE usage SET ai_used = ai_used + 1 WHERE user_id = ? AND month = ?",
+                    (user_id, month),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO usage (user_id, month, scans_used, ai_used) VALUES (?, ?, 0, 1)",
+                    (user_id, month),
+                )
+            conn.commit()
+        return UsageInfo(
+            month=month,
+            scans_used=scans_used,
+            scans_limit=limits["scans_per_month"],
+            ai_used=ai_used + 1,
+            ai_limit=ai_limit,
+            max_files=limits["max_files"],
+            plan=plan,
         )
 
     def add_scan_credits(

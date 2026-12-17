@@ -152,6 +152,7 @@ def build_chat_model(
     provider: str = "auto",
     model: str = "",
     api_key: str = "",
+    max_output_tokens: int = 1200,
 ) -> tuple[LLMConfig, BaseChatModel] | None:
     """Resolve and instantiate a LangChain chat model from explicit key or environment credentials."""
     p = provider.lower().strip()
@@ -182,6 +183,8 @@ def build_chat_model(
         openrouter_key = openai_key
         openai_key = ""
 
+    token_cap = max(128, min(max_output_tokens, 4096))
+
     if p == "gemini" or (p == "auto" and gemini_key):
         key = explicit_key or gemini_key
         if not key:
@@ -194,6 +197,7 @@ def build_chat_model(
                 google_api_key=key,
                 temperature=0.1,
                 timeout=45,
+                max_output_tokens=token_cap,
             ),
         )
 
@@ -211,6 +215,7 @@ def build_chat_model(
                 base_url=base_url,
                 temperature=0.1,
                 timeout=45,
+                max_tokens=token_cap,
                 default_headers={"X-Title": "Preflight Pre-Ship Auditor"},
             ),
         )
@@ -226,6 +231,7 @@ def build_chat_model(
             "api_key": key,
             "temperature": 0.1,
             "timeout": 45,
+            "max_tokens": token_cap,
         }
         if base_url:
             kwargs["base_url"] = base_url
@@ -243,6 +249,7 @@ def build_chat_model(
                 model=chosen,
                 base_url=host,
                 temperature=0.1,
+                num_predict=token_cap,
             ),
         )
 

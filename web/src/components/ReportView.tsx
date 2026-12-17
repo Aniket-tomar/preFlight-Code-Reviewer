@@ -430,7 +430,7 @@ export function ReportView({ detail, allJobs, llmConfig, onLlmConfigChange, llmS
                 href={artifactUrl(job.job_id, art)}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-[#0a0a0c] px-3 text-xs text-zinc-300 transition-colors hover:border-white/20 hover:text-white"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/12 bg-[#0f0d1a] px-3 text-xs text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
               >
                 <Download className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.5} />
                 <span>{art}</span>
@@ -439,10 +439,10 @@ export function ReportView({ detail, allJobs, llmConfig, onLlmConfigChange, llmS
             <button
               type="button"
               onClick={() => setShowFixPrompt((v) => !v)}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors ${
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors ${
                 showFixPrompt
-                  ? "border border-white/20 bg-[#141417] text-white"
-                  : "bg-white text-black hover:bg-zinc-200"
+                  ? "border border-white/20 bg-[#1a1726] text-white"
+                  : "bg-[#5c487d] text-white hover:bg-[#6b5590]"
               }`}
             >
               <Terminal className="h-3.5 w-3.5" strokeWidth={1.5} />

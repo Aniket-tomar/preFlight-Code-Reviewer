@@ -33,7 +33,13 @@ export default function AccountPage() {
 
   useEffect(() => {
     consumeAuthTokenFromHash();
-    void loadAccount();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadAccount();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadAccount]);
 
   async function handleEnsureSession(): Promise<boolean> {

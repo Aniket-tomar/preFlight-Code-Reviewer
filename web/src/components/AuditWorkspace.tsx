@@ -50,6 +50,8 @@ export function AuditWorkspace() {
   useEffect(() => {
     consumeAuthTokenFromHash();
     let requestedDemo: "vulnerable-vibe-saas" | "production-ready-api" | null = null;
+    let cancelled = false;
+    let ghErrMessage = "";
     if (typeof window !== "undefined") {
       const sp = new URLSearchParams(window.location.search);
       const ghErr = sp.get("oauth_error");
@@ -59,8 +61,7 @@ export function AuditWorkspace() {
         sp.delete("demo");
       }
       if (ghErr) {
-        setOauthError(`GitHub login error: ${ghErr}`);
-        setLoginModalOpen(true);
+        ghErrMessage = `GitHub login error: ${ghErr}`;
         sp.delete("oauth_error");
       }
       if (ghErr || requestedDemo) {
@@ -68,8 +69,11 @@ export function AuditWorkspace() {
         window.history.replaceState(null, "", window.location.pathname + (qs ? `?${qs}` : ""));
       }
     }
-    let cancelled = false;
     async function init() {
+      if (ghErrMessage) {
+        setOauthError(ghErrMessage);
+        setLoginModalOpen(true);
+      }
       try {
         const [me, items, llm] = await Promise.all([getAuthMe(), listScans(), getLlmStatus().catch(() => null)]);
         if (cancelled) return;

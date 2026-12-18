@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: preflight
       POSTGRES_USER: preflight
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-preflight_dev_pw}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - preflight_pg:/var/lib/postgresql/data
     healthcheck:
@@ -35,7 +35,7 @@ services:
       PREFLIGHT_ENV: ${PREFLIGHT_ENV:-development}
       PREFLIGHT_COOKIE_SECURE: ${PREFLIGHT_COOKIE_SECURE:-false}
       PREFLIGHT_ALLOW_LOCAL_TARGETS: ${PREFLIGHT_ALLOW_LOCAL_TARGETS:-false}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://preflight:preflight_dev_pw@postgres:5432/preflight}
+      DATABASE_URL: ${DATABASE_URL:-}
       PREFLIGHT_REDIS_URL: redis://redis:6379/0
       PREFLIGHT_CORS_ORIGINS: ${PREFLIGHT_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       PREFLIGHT_FRONTEND_URL: ${PREFLIGHT_FRONTEND_URL:-http://localhost:3000}
@@ -96,7 +96,7 @@ services:
       PREFLIGHT_REPORT_RETENTION_DAYS: ${PREFLIGHT_REPORT_RETENTION_DAYS:-30}
       PREFLIGHT_LOG_FORMAT: json
       SENTRY_DSN: ${SENTRY_DSN:-}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://preflight:preflight_dev_pw@postgres:5432/preflight}
+      DATABASE_URL: ${DATABASE_URL:-}
       PREFLIGHT_REDIS_URL: redis://redis:6379/0
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}

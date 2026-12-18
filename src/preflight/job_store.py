@@ -74,23 +74,32 @@ class JobStore:
                     conn.execute("ALTER TABLE scan_jobs ADD COLUMN duration_seconds REAL NOT NULL DEFAULT 0.0")
                 if "tokens_used" not in cols:
                     conn.execute("ALTER TABLE scan_jobs ADD COLUMN tokens_used INTEGER NOT NULL DEFAULT 0")
-                blob_type = "BLOB"
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS report_artifacts (
+                        job_id TEXT NOT NULL,
+                        filename TEXT NOT NULL,
+                        content BLOB NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (job_id, filename)
+                    )
+                    """
+                )
             else:
                 conn.execute("ALTER TABLE scan_jobs ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT ''")
                 conn.execute("ALTER TABLE scan_jobs ADD COLUMN IF NOT EXISTS duration_seconds DOUBLE PRECISION NOT NULL DEFAULT 0.0")
                 conn.execute("ALTER TABLE scan_jobs ADD COLUMN IF NOT EXISTS tokens_used INTEGER NOT NULL DEFAULT 0")
-                blob_type = "BYTEA"
-            conn.execute(
-                f"""
-                CREATE TABLE IF NOT EXISTS report_artifacts (
-                    job_id TEXT NOT NULL,
-                    filename TEXT NOT NULL,
-                    content {blob_type} NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    PRIMARY KEY (job_id, filename)
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS report_artifacts (
+                        job_id TEXT NOT NULL,
+                        filename TEXT NOT NULL,
+                        content BYTEA NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (job_id, filename)
+                    )
+                    """
                 )
-                """
-            )
             conn.commit()
 
     def ping(self) -> bool:

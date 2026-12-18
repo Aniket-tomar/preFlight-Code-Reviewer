@@ -1,7 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useMotionValue, useSpring } from "motion/react";
+
+function subscribeFinePointer(cb: () => void) {
+  const mql = window.matchMedia("(pointer: fine)");
+  mql.addEventListener("change", cb);
+  return () => mql.removeEventListener("change", cb);
+}
+
+const getFinePointerSnapshot = () => window.matchMedia("(pointer: fine)").matches;
+const getFinePointerServerSnapshot = () => false;
 
 interface CursorMeta {
   active: boolean;
@@ -15,7 +24,11 @@ interface CursorMeta {
  * Automatically disabled on touch devices.
  */
 export function CustomCursor() {
-  const [enabled, setEnabled] = useState(false);
+  const enabled = useSyncExternalStore(
+    subscribeFinePointer,
+    getFinePointerSnapshot,
+    getFinePointerServerSnapshot
+  );
   const [visible, setVisible] = useState(false);
   const [pressed, setPressed] = useState(false);
   const [clickId, setClickId] = useState(0);
@@ -29,11 +42,7 @@ export function CustomCursor() {
   const posY = useSpring(rawY, { stiffness: 1600, damping: 56, mass: 0.18 });
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const fine = window.matchMedia("(pointer: fine)").matches;
-    if (!fine) return;
-
-    setEnabled(true);
+    if (!enabled) return;
     document.body.classList.add("has-custom-cursor");
 
     function onMove(e: MouseEvent) {
@@ -87,7 +96,7 @@ export function CustomCursor() {
       window.removeEventListener("mouseup", onUp);
       document.removeEventListener("mouseleave", onLeave);
     };
-  }, [rawX, rawY]);
+  }, [enabled, rawX, rawY]);
 
   if (!enabled) return null;
 

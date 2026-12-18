@@ -117,7 +117,7 @@ export function FractureCube3D({
 
     let rotX = -0.52;
     let rotY = 0.66;
-    let rotZ = 0.14;
+    const rotZ = 0.14;
     let velX = 0;
     let velY = 0.0035;
     let isDragging = false;

@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
 
-WORKDIR /build
+WORKDIR /app
 
 RUN pip install --no-cache-dir uv==0.11.2
 
@@ -35,9 +35,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
     && groupadd --gid 10001 appuser \
     && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash appuser
 
-COPY --from=builder --chown=appuser:appuser /build/.venv /app/.venv
-COPY --from=builder --chown=appuser:appuser /build/src /app/src
-COPY --from=builder --chown=appuser:appuser /build/pyproject.toml /build/README.md ./
+COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
+COPY --from=builder --chown=appuser:appuser /app/src /app/src
+COPY --from=builder --chown=appuser:appuser /app/pyproject.toml /app/README.md ./
 
 RUN mkdir -p /app/data/reports /app/data/uploads \
     && chown -R appuser:appuser /app
@@ -49,4 +49,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD python -c "import os, urllib.request; port=os.environ.get('PORT','8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3)"
 
-CMD ["sh", "-c", "preflight serve --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "python -m preflight.cli serve --host 0.0.0.0 --port ${PORT:-8000}"]

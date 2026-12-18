@@ -135,6 +135,8 @@ export interface UserAccount {
   user_id: string;
   email: string;
   github_login: string;
+  github_scope?: string;
+  github_private_access?: boolean;
   plan: PlanName;
   bonus_scans?: number;
   is_guest?: boolean;
@@ -147,8 +149,13 @@ export interface UsageInfo {
   scans_used: number;
   scans_limit: number;
   bonus_scans?: number;
+  ai_used?: number;
+  ai_limit?: number;
   max_files: number;
   plan: PlanName;
+  deep_review?: boolean;
+  history_enabled?: boolean;
+  export_enabled?: boolean;
 }
 
 export interface ScanPack {
@@ -169,9 +176,40 @@ export interface UpiOrderResponse {
   payee_name: string;
   upi_uri: string;
   mode: "live" | "sandbox";
-  status: "pending" | "paid";
+  status: "pending" | "paid" | "pending_review" | "rejected" | "expired";
+  expires_at?: string;
   razorpay_url: string;
   message: string;
+}
+
+export interface UpiOrderStatusResponse {
+  order_id: string;
+  pack_id: PackId;
+  amount_inr: number;
+  scans_added: number;
+  expected_scans: number;
+  status: "pending" | "paid" | "pending_review" | "rejected" | "expired";
+  utr: string;
+  expires_at: string;
+  reject_reason: string;
+  user: UserAccount;
+  usage: UsageInfo;
+}
+
+export interface AdminUpiOrderItem {
+  order_id: string;
+  user_id: string;
+  pack_id: PackId;
+  amount_inr: number;
+  scans_added: number;
+  upi_id: string;
+  utr: string;
+  status: string;
+  created_at: string;
+  expires_at: string;
+  user_email: string;
+  github_login: string;
+  user_plan: string;
 }
 
 export interface UpiConfirmResponse {
@@ -194,6 +232,8 @@ export interface AuthMeResponse {
   razorpay_enabled?: boolean;
   upi_enabled?: boolean;
   upi_id?: string;
+  is_payment_admin?: boolean;
+  upi_webhook_enabled?: boolean;
   scan_packs?: ScanPack[];
 }
 

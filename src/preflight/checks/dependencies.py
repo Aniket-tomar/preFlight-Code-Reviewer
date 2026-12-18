@@ -12,6 +12,7 @@ import httpx
 
 from preflight.checks import make_finding_id
 from preflight.models import Category, Finding, RepoMap, Severity
+from preflight.sandbox import run_subprocess_with_group_kill
 
 
 def _exact_version(spec: str) -> str:
@@ -48,7 +49,7 @@ def _run_osv_batch(
         resp.raise_for_status()
         results = resp.json().get("results", [])
         out: list[Finding] = []
-        for (pkg, ver, src), res in zip(dep_meta, results):
+        for (pkg, ver, src), res in zip(dep_meta, results, strict=False):
             for vuln in res.get("vulns", [])[:3]:
                 vid = str(vuln.get("id", "OSV-CVE"))
                 rule = f"OSV-{vid}"
@@ -81,10 +82,8 @@ def _run_pip_audit(root: Path) -> tuple[list[Finding], bool]:
     if not exe or not req.is_file():
         return [], False
     try:
-        proc = subprocess.run(
+        proc = run_subprocess_with_group_kill(
             [exe, "-r", str(req), "-f", "json", "--progress-spinner", "off"],
-            capture_output=True,
-            text=True,
             timeout=90,
         )
         if not proc.stdout.strip():
@@ -123,11 +122,9 @@ def _run_npm_audit(root: Path) -> tuple[list[Finding], bool]:
     if not exe or not lock.is_file():
         return [], False
     try:
-        proc = subprocess.run(
+        proc = run_subprocess_with_group_kill(
             [exe, "audit", "--json"],
             cwd=str(root),
-            capture_output=True,
-            text=True,
             timeout=90,
         )
         if not proc.stdout.strip():

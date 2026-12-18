@@ -140,6 +140,58 @@ export async function confirmUpiOrder(
   });
 }
 
+export async function getUpiOrderStatus(
+  orderId: string
+): Promise<import("./types").UpiOrderStatusResponse> {
+  return requestJson<import("./types").UpiOrderStatusResponse>(
+    `/api/billing/upi/orders/${encodeURIComponent(orderId)}`
+  );
+}
+
+export async function listAdminUpiOrders(
+  adminKey = ""
+): Promise<{ orders: import("./types").AdminUpiOrderItem[] }> {
+  return requestJson<{ orders: import("./types").AdminUpiOrderItem[] }>(
+    "/api/billing/upi/admin/orders",
+    adminKey ? { headers: { "X-Admin-Key": adminKey } } : undefined
+  );
+}
+
+export async function approveAdminUpiOrder(
+  orderId: string,
+  adminKey = ""
+): Promise<{ status: string; order_id: string; scans_added: number }> {
+  return requestJson<{ status: string; order_id: string; scans_added: number }>(
+    "/api/billing/upi/admin/approve",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(adminKey ? { "X-Admin-Key": adminKey } : {}),
+      },
+      body: JSON.stringify({ order_id: orderId }),
+    }
+  );
+}
+
+export async function rejectAdminUpiOrder(
+  orderId: string,
+  reason: string,
+  adminKey = ""
+): Promise<{ status: string; order_id: string; reject_reason: string }> {
+  return requestJson<{ status: string; order_id: string; reject_reason: string }>(
+    "/api/billing/upi/admin/reject",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(adminKey ? { "X-Admin-Key": adminKey } : {}),
+      },
+      body: JSON.stringify({ order_id: orderId, reason }),
+    }
+  );
+}
+
 export async function loginEmail(email: string, password: string): Promise<{ user: UserAccount; usage: UsageInfo; token: string }> {
   const res = await requestJson<{ user: UserAccount; usage: UsageInfo; token: string }>("/api/auth/login", {
     method: "POST",
@@ -185,6 +237,19 @@ export async function createScan(payload: {
   run_external_tools: boolean;
 }): Promise<ScanJob> {
   return requestJson<ScanJob>("/api/scans", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createDemoScan(payload: {
+  preset: "vulnerable-vibe-saas" | "production-ready-api";
+  llm_provider?: string;
+  llm_model?: string;
+  llm_api_key?: string;
+}): Promise<ScanJob> {
+  return requestJson<ScanJob>("/api/scans/demo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

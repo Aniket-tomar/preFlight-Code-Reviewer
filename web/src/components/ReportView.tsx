@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Check,
@@ -21,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import AnimatedContent from "@/components/AnimatedContent";
+import { ArchitectureGraph } from "@/components/ArchitectureGraph";
 import CountUp from "@/components/CountUp";
 import FadeContent from "@/components/FadeContent";
 import { Badge } from "@/components/ui/badge";
@@ -44,6 +46,7 @@ interface ReportViewProps {
   llmConfig?: LlmConfigInput;
   onLlmConfigChange?: (next: LlmConfigInput) => void;
   llmStatus?: LlmStatusResponse | null;
+  exportEnabled?: boolean;
 }
 
 const SEV_META: Record<Severity, { label: string; dot: string; text: string }> = {
@@ -151,7 +154,7 @@ function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) 
   );
 }
 
-export function ReportView({ detail, allJobs, llmConfig, onLlmConfigChange, llmStatus }: ReportViewProps) {
+export function ReportView({ detail, allJobs, llmConfig, onLlmConfigChange, llmStatus, exportEnabled = true }: ReportViewProps) {
   const { job, report } = detail;
   const [tab, setTab] = useState<"findings" | "qa" | "architecture" | "live" | "diff">("findings");
   const [sevFilter, setSevFilter] = useState<string>("all");
@@ -424,25 +427,40 @@ export function ReportView({ detail, allJobs, llmConfig, onLlmConfigChange, llmS
           </h1>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {(["REPORT.md", "REPORT.pdf"] as const).map((art) => (
-              <a
-                key={art}
-                href={artifactUrl(job.job_id, art)}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/12 bg-[#0f0d1a] px-3 text-xs text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
-              >
-                <Download className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.5} />
-                <span>{art}</span>
-              </a>
-            ))}
+            {(["REPORT.md", "REPORT.pdf"] as const).map((art) =>
+              exportEnabled ? (
+                <a
+                  key={art}
+                  href={artifactUrl(job.job_id, art)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/12 bg-[#0a0a0c] px-3.5 text-xs text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.5} />
+                  <span>{art}</span>
+                </a>
+              ) : (
+                <Link
+                  key={art}
+                  href="/account"
+                  title="Markdown and PDF exports require the Pro plan"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/12 bg-[#0a0a0c] px-3.5 text-xs text-zinc-400 transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.5} />
+                  <span>{art}</span>
+                  <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[9px] text-zinc-300">
+                    PRO
+                  </span>
+                </Link>
+              )
+            )}
             <button
               type="button"
               onClick={() => setShowFixPrompt((v) => !v)}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors ${
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-4 text-xs font-medium transition-colors ${
                 showFixPrompt
-                  ? "border border-white/20 bg-[#1a1726] text-white"
-                  : "bg-[#5c487d] text-white hover:bg-[#6b5590]"
+                  ? "border border-white/25 bg-[#18181c] text-white"
+                  : "bg-white text-black hover:bg-zinc-200"
               }`}
             >
               <Terminal className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -1006,6 +1024,13 @@ export function ReportView({ detail, allJobs, llmConfig, onLlmConfigChange, llmS
               </span>
             ))}
           </div>
+
+          <ArchitectureGraph
+            groups={report.repo_map.groups}
+            routes={report.repo_map.discovered_routes}
+            findings={report.findings}
+            liveProbe={report.live_probe}
+          />
 
           <div className="grid gap-6 md:grid-cols-2">
             {Object.entries(report.repo_map.groups).map(([groupName, files]) => (

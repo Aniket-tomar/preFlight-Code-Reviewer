@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ArrowUpRight, LogOut, QrCode, User } from "lucide-react";
 import { logoutUser } from "@/lib/api";
 import type { AuthMeResponse } from "@/lib/types";
@@ -72,14 +73,25 @@ export function AuthBar({
           </button>
         )}
 
-        <span
-          className={`h-8 items-center gap-1.5 text-xs text-zinc-300 ${
+        <Link
+          href="/account"
+          title="Account, plan & usage"
+          className={`h-8 items-center gap-1.5 rounded-full border border-white/10 px-2.5 text-xs text-zinc-300 transition-colors hover:border-white/25 hover:text-white ${
             isGuest ? "inline-flex sm:hidden" : "inline-flex"
           }`}
         >
-          <User className="h-4 w-4 text-zinc-500" strokeWidth={1.5} />
+          <User className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.5} />
           <span className="max-w-32 truncate">{label}</span>
-        </span>
+        </Link>
+
+        {!isGuest && (
+          <Link
+            href="/account"
+            className="hidden h-8 items-center rounded-full border border-white/10 px-3 text-xs text-zinc-300 transition-colors hover:border-white/25 hover:text-white md:inline-flex"
+          >
+            Account
+          </Link>
+        )}
 
         <button
           type="button"

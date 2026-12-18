@@ -202,7 +202,14 @@ def serve(
     import uvicorn
 
     console.print(f"[green]Starting Preflight API on http://{host}:{port}[/green]")
-    uvicorn.run("preflight.api:app", host=host, port=port, reload=reload)
+    uvicorn.run(
+        "preflight.api:app",
+        host=host,
+        port=port,
+        reload=reload,
+        proxy_headers=True,
+        forwarded_allow_ips="*",
+    )
 
 
 @app.command()
@@ -317,6 +324,73 @@ def approve_upi_cmd(
         raise typer.Exit(code=2) from exc
     console.print(
         f"[green]Approved {res['order_id']}[/green]: added +{res['scans_added']} scans"
+    )
+
+
+@app.command("pending-upi")
+def pending_upi_cmd(
+    data_dir: Path = typer.Option(Path(".preflight-data"), "--data-dir", envvar="PREFLIGHT_DATA_DIR"),
+) -> None:
+    """List pending and awaiting-verification UPI orders."""
+    from preflight.auth import AuthStore
+
+    auth_store = AuthStore(data_dir.resolve() / "jobs.db")
+    orders = auth_store.list_upi_orders(("pending_review", "pending"), limit=50)
+    if not orders:
+        console.print("[dim]No pending UPI orders.[/dim]")
+        return
+    table = Table(title="Pending UPI Orders")
+    table.add_column("Order ID", style="cyan")
+    table.add_column("Status")
+    table.add_column("Amount (INR)", justify="right")
+    table.add_column("Scans", justify="right")
+    table.add_column("UTR")
+    table.add_column("User")
+    for o in orders:
+        who = o.get("github_login") or o.get("user_email") or o["user_id"]
+        table.add_row(
+            o["order_id"],
+            o["status"],
+            str(o["amount_inr"]),
+            str(o["scans_added"]),
+            o.get("utr") or "-",
+            str(who),
+        )
+    console.print(table)
+
+
+@app.command("reject-upi")
+def reject_upi_cmd(
+    order_id: str = typer.Argument(..., help="UPI order ID (e.g. upi-abc123def4)"),
+    reason: str = typer.Option("Payment could not be matched in bank statement.", "--reason"),
+    data_dir: Path = typer.Option(Path(".preflight-data"), "--data-dir", envvar="PREFLIGHT_DATA_DIR"),
+) -> None:
+    """Reject a pending UPI order when UTR or amount does not match bank credit."""
+    from preflight.auth import AuthStore
+    from preflight.billing import reject_upi_order
+
+    auth_store = AuthStore(data_dir.resolve() / "jobs.db")
+    try:
+        res = reject_upi_order(order_id, reason, auth_store)
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=2) from exc
+    console.print(f"[yellow]Rejected {res['order_id']}[/yellow]: {res['reject_reason']}")
+
+
+@app.command("purge-reports")
+def purge_reports_cmd(
+    retention_days: Optional[int] = typer.Option(None, "--retention-days", envvar="PREFLIGHT_REPORT_RETENTION_DAYS"),
+    data_dir: Path = typer.Option(Path(".preflight-data"), "--data-dir", envvar="PREFLIGHT_DATA_DIR"),
+) -> None:
+    """Delete expired scan reports, orphaned upload temp dirs, and expired sessions."""
+    from preflight.retention import purge_expired_reports
+
+    res = purge_expired_reports(data_dir=data_dir.resolve(), retention_days=retention_days)
+    console.print(
+        f"[green]Retention complete[/green] (retention={res.retention_days}d): "
+        f"jobs={res.jobs_deleted}, report_dirs={res.report_dirs_deleted}, "
+        f"orphan_uploads={res.orphan_uploads_deleted}, expired_sessions={res.expired_sessions_deleted}"
     )
 
 

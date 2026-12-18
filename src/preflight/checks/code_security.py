@@ -11,6 +11,7 @@ from pathlib import Path
 
 from preflight.checks import is_test_file, make_finding_id
 from preflight.models import Category, Finding, Severity
+from preflight.sandbox import run_subprocess_with_group_kill
 
 JS_SECURITY_RULES: list[tuple[str, str, Severity, re.Pattern[str], str]] = [
     (
@@ -252,10 +253,8 @@ def _run_semgrep(root: Path) -> tuple[list[Finding], bool]:
     if not exe:
         return [], False
     try:
-        proc = subprocess.run(
+        proc = run_subprocess_with_group_kill(
             [exe, "scan", "--config", "auto", "--json", "--quiet", str(root)],
-            capture_output=True,
-            text=True,
             timeout=120,
         )
         if not proc.stdout.strip():
@@ -298,10 +297,8 @@ def _run_bandit(root: Path) -> tuple[list[Finding], bool]:
     if not exe:
         return [], False
     try:
-        proc = subprocess.run(
+        proc = run_subprocess_with_group_kill(
             [exe, "-r", str(root), "-f", "json", "-q"],
-            capture_output=True,
-            text=True,
             timeout=90,
         )
         if not proc.stdout.strip():

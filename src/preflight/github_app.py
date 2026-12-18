@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from preflight.diff import compare_scans
 from preflight.job_store import JobStore
@@ -114,7 +114,7 @@ def render_pr_comment(
         ref_bits.append(f"`{head_ref}`")
     if head_sha:
         ref_bits.append(f"(`{head_sha[:7]}`)")
-    header = f"<!-- preflight-pr-audit -->\n"
+    header = "<!-- preflight-pr-audit -->\n"
     if ref_bits:
         header += f"**Context:** {' · '.join(ref_bits)}\n\n"
 

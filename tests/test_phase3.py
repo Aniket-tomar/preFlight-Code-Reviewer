@@ -18,7 +18,7 @@ from preflight.auth import PLAN_LIMITS
 from preflight.benchmark import run_benchmark
 from preflight.diff import compare_scans, generate_github_workflow
 from preflight.live_probe import run_live_probes
-from preflight.models import Category, Finding, RepoMap, RouteInfo, ScanConfig, Severity
+from preflight.models import RepoMap, RouteInfo, ScanConfig
 from preflight.pipeline import run_scan
 from preflight.qa import FindingExplanation, QAAnswer, answer_repo_question, explain_finding
 

@@ -103,7 +103,7 @@ export function LoginModal({
         <div>
           <div className="text-sm font-medium">Login with GitHub</div>
           <div className="text-xs text-zinc-600">
-            10 monthly scans · private repository access
+            3 free monthly scans · read-only public scopes by default
           </div>
         </div>
       </div>

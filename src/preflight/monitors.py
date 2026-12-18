@@ -8,14 +8,13 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel
 
 from preflight.db import DatabaseConnection, open_db
-
 from preflight.diff import compare_scans
+from preflight.hardening import validate_public_http_url
 from preflight.job_store import JobStore, ScanJob
 from preflight.models import ScanConfig, ScanReport
 from preflight.pipeline import run_live_only, run_scan
@@ -63,10 +62,7 @@ def _validate_webhook_url(url: str) -> str:
     clean = url.strip()
     if not clean:
         return ""
-    parsed = urlparse(clean)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise ValueError("Webhook URL must be a valid http:// or https:// URL.")
-    return clean
+    return validate_public_http_url(clean, allow_localhost=False)
 
 
 class MonitorStore:

@@ -94,7 +94,7 @@ def render_pdf_bytes(report: ScanReport) -> bytes:
     pdf.set_fill_color(241, 245, 249)
     col_widths = [50, 25, 25, 25, 25, 25]
     headers = ["Category", "Score", "Critical", "High", "Medium", "Low"]
-    for w, h in zip(col_widths, headers):
+    for w, h in zip(col_widths, headers, strict=True):
         pdf.cell(w, 7, h, border=1, fill=True)
     pdf.ln()
 
@@ -109,7 +109,7 @@ def render_pdf_bytes(report: ScanReport) -> bytes:
             str(c.get("medium", 0)),
             str(c.get("low", 0)),
         ]
-        for w, val in zip(col_widths, row):
+        for w, val in zip(col_widths, row, strict=True):
             pdf.cell(w, 6.5, _safe_text(val), border=1)
         pdf.ln()
     pdf.ln(4)

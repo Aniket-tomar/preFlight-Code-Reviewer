@@ -1,22 +1,22 @@
 @import "tailwindcss";
 
 :root {
-  --background: #13111c;
-  --surface: #0f0d1a;
-  --surface-raised: #1a1726;
-  --foreground: #f4f4f5;
-  --foreground-secondary: #a1a1a6;
+  --background: #000000;
+  --surface: #09090b;
+  --surface-raised: #111114;
+  --foreground: #fafafa;
+  --foreground-secondary: #a1a1aa;
   --foreground-muted: #71717a;
-  --primary: #f4f4f5;
-  --primary-foreground: #09090b;
-  --secondary: #141417;
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #121215;
   --secondary-foreground: #e4e4e7;
   --accent-functional: #10b981;
-  --destructive: #e5484d;
-  --border: rgba(255, 255, 255, 0.09);
+  --destructive: #ef4444;
+  --border: rgba(255, 255, 255, 0.08);
   --accent: #141417;
-  --accent-foreground: #f4f4f5;
-  --ring: rgba(255, 255, 255, 0.25);
+  --accent-foreground: #fafafa;
+  --ring: rgba(255, 255, 255, 0.28);
 }
 
 @theme inline {
@@ -36,27 +36,9 @@
   --font-serif: var(--font-serif);
 }
 
-@keyframes floatSlow {
-  0%, 100% {
-    transform: translateY(0px);
-  }
-  50% {
-    transform: translateY(-8px);
-  }
-}
-
-.animate-float-slow {
-  animation: floatSlow 5.5s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .animate-float-slow {
-    animation: none;
-  }
-}
-
 html {
   color-scheme: dark;
+  scroll-behavior: smooth;
 }
 
 body {
@@ -64,10 +46,47 @@ body {
   color: var(--foreground);
   font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 code,
 pre,
 .font-mono {
   font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Machined obsidian surface with top specular rim light (inspired by Resend hardware cards) */
+.obsidian-card {
+  background: linear-gradient(180deg, rgba(22, 22, 26, 0.88) 0%, rgba(10, 10, 12, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
+    0 24px 64px -24px rgba(0, 0, 0, 0.9);
+}
+
+.obsidian-pill {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.04) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.22);
+}
+
+.obsidian-pill:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.07) 100%);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+/* Hide default OS cursor on desktop when custom navigation pointer is mounted */
+@media (pointer: fine) {
+  body.has-custom-cursor,
+  body.has-custom-cursor * {
+    cursor: none !important;
+  }
+  body.has-custom-cursor input[type="text"],
+  body.has-custom-cursor input[type="email"],
+  body.has-custom-cursor input[type="password"],
+  body.has-custom-cursor input[type="url"],
+  body.has-custom-cursor input[type="search"],
+  body.has-custom-cursor textarea {
+    cursor: text !important;
+  }
 }

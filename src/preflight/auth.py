@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,10 +22,31 @@ from preflight.db import DatabaseConnection, open_db
 
 PlanName = Literal["guest", "free", "pro"]
 
-PLAN_LIMITS: dict[PlanName, dict[str, int]] = {
-    "guest": {"scans_per_month": 3, "max_files": 150, "ai_calls_per_month": 10},
-    "free": {"scans_per_month": 10, "max_files": 150, "ai_calls_per_month": 25},
-    "pro": {"scans_per_month": 200, "max_files": 500, "ai_calls_per_month": 300},
+PLAN_LIMITS: dict[PlanName, dict[str, Any]] = {
+    "guest": {
+        "scans_per_month": 3,
+        "max_files": 50,
+        "ai_calls_per_month": 10,
+        "deep_review": False,
+        "history_enabled": False,
+        "export_enabled": False,
+    },
+    "free": {
+        "scans_per_month": 3,
+        "max_files": 50,
+        "ai_calls_per_month": 25,
+        "deep_review": False,
+        "history_enabled": False,
+        "export_enabled": False,
+    },
+    "pro": {
+        "scans_per_month": 200,
+        "max_files": 500,
+        "ai_calls_per_month": 300,
+        "deep_review": True,
+        "history_enabled": True,
+        "export_enabled": True,
+    },
 }
 
 
@@ -31,6 +54,8 @@ class UserAccount(BaseModel):
     user_id: str
     email: str = ""
     github_login: str = ""
+    github_scope: str = ""
+    github_private_access: bool = False
     plan: PlanName = "free"
     bonus_scans: int = 0
     is_guest: bool = False
@@ -47,6 +72,73 @@ class UsageInfo(BaseModel):
     ai_limit: int = 25
     max_files: int
     plan: PlanName
+    deep_review: bool = False
+    history_enabled: bool = False
+    export_enabled: bool = False
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64url_decode(encoded: str) -> bytes:
+    pad = "=" * (-len(encoded) % 4)
+    return base64.urlsafe_b64decode(encoded + pad)
+
+
+def _get_jwt_secret(data_dir: Path) -> bytes:
+    env_key = os.environ.get("PREFLIGHT_JWT_SECRET", "").strip() or os.environ.get("PREFLIGHT_ENCRYPTION_KEY", "").strip()
+    if env_key:
+        return hashlib.sha256(env_key.encode("utf-8")).digest()
+    key_file = data_dir / "jwt.key"
+    if key_file.is_file():
+        return key_file.read_bytes().strip()
+    secret = secrets.token_bytes(32)
+    key_file.write_bytes(secret)
+    return secret
+
+
+def encode_session_jwt(
+    user_id: str,
+    plan: PlanName,
+    secret: bytes,
+    ttl_days: int = 7,
+    now_ts: int | None = None,
+) -> str:
+    """Create a standard 3-segment HS256 JWT for httpOnly session cookies."""
+    issued = int(time.time()) if now_ts is None else now_ts
+    expires = issued + ttl_days * 86400
+    header = _b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
+    payload = _b64url_encode(
+        json.dumps(
+            {"sub": user_id, "plan": plan, "jti": secrets.token_hex(12), "iat": issued, "exp": expires},
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
+    signing_input = f"{header}.{payload}".encode("ascii")
+    sig = _b64url_encode(hmac.new(secret, signing_input, hashlib.sha256).digest())
+    return f"{header}.{payload}.{sig}"
+
+
+def decode_session_jwt(token: str, secret: bytes, now_ts: int | None = None) -> dict[str, Any] | None:
+    """Verify HS256 JWT signature and expiration; return claims dict or None."""
+    parts = token.strip().split(".")
+    if len(parts) != 3:
+        return None
+    header_b64, payload_b64, sig_b64 = parts
+    signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+    expected_sig = _b64url_encode(hmac.new(secret, signing_input, hashlib.sha256).digest())
+    if not hmac.compare_digest(expected_sig, sig_b64):
+        return None
+    try:
+        claims = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+        exp = int(claims.get("exp", 0))
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
+    current = int(time.time()) if now_ts is None else now_ts
+    if exp <= current or not claims.get("sub"):
+        return None
+    return claims
 
 
 def _get_fernet(data_dir: Path) -> Fernet:
@@ -93,6 +185,7 @@ class AuthStore:
         self.database_url = database_url
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._fernet = _get_fernet(self.db_path.parent)
+        self._jwt_secret = _get_jwt_secret(self.db_path.parent)
         self._lock = threading.Lock()
         self._init_tables()
 
@@ -109,6 +202,7 @@ class AuthStore:
                     password_hash TEXT NOT NULL DEFAULT '',
                     github_login TEXT NOT NULL DEFAULT '',
                     github_token_enc TEXT NOT NULL DEFAULT '',
+                    github_scope TEXT NOT NULL DEFAULT '',
                     plan TEXT NOT NULL DEFAULT 'free',
                     bonus_scans INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
@@ -119,6 +213,10 @@ class AuthStore:
                 user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
                 if "bonus_scans" not in user_cols:
                     conn.execute("ALTER TABLE users ADD COLUMN bonus_scans INTEGER NOT NULL DEFAULT 0")
+                if "github_scope" not in user_cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN github_scope TEXT NOT NULL DEFAULT ''")
+            else:
+                conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS github_scope TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS upi_orders (
@@ -131,10 +229,21 @@ class AuthStore:
                     utr TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL DEFAULT 'pending',
                     created_at TEXT NOT NULL,
-                    paid_at TEXT NOT NULL DEFAULT ''
+                    paid_at TEXT NOT NULL DEFAULT '',
+                    expires_at TEXT NOT NULL DEFAULT '',
+                    reject_reason TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
+            if conn.backend == "sqlite":
+                upi_cols = {r["name"] for r in conn.execute("PRAGMA table_info(upi_orders)").fetchall()}
+                if "expires_at" not in upi_cols:
+                    conn.execute("ALTER TABLE upi_orders ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''")
+                if "reject_reason" not in upi_cols:
+                    conn.execute("ALTER TABLE upi_orders ADD COLUMN reject_reason TEXT NOT NULL DEFAULT ''")
+            else:
+                conn.execute("ALTER TABLE upi_orders ADD COLUMN IF NOT EXISTS expires_at TEXT NOT NULL DEFAULT ''")
+                conn.execute("ALTER TABLE upi_orders ADD COLUMN IF NOT EXISTS reject_reason TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -160,6 +269,8 @@ class AuthStore:
                 usage_cols = {r["name"] for r in conn.execute("PRAGMA table_info(usage)").fetchall()}
                 if "ai_used" not in usage_cols:
                     conn.execute("ALTER TABLE usage ADD COLUMN ai_used INTEGER NOT NULL DEFAULT 0")
+            else:
+                conn.execute("ALTER TABLE usage ADD COLUMN IF NOT EXISTS ai_used INTEGER NOT NULL DEFAULT 0")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS billing_events (
@@ -175,10 +286,15 @@ class AuthStore:
 
     def _row_to_user(self, row: Any) -> UserAccount:
         plan = row["plan"]
+        keys = row.keys() if hasattr(row, "keys") else ()
+        gh_scope = str(row["github_scope"] or "") if "github_scope" in keys else ""
+        scopes = {s.strip() for s in gh_scope.replace(",", " ").split() if s.strip()}
         return UserAccount(
             user_id=row["user_id"],
             email=row["email"] or "",
             github_login=row["github_login"] or "",
+            github_scope=gh_scope,
+            github_private_access=("repo" in scopes),
             plan=plan,
             bonus_scans=int(row["bonus_scans"] or 0),
             is_guest=(plan == "guest"),
@@ -231,15 +347,21 @@ class AuthStore:
             return None
         return self._row_to_user(row)
 
-    def upsert_github_user(self, github_login: str, github_token: str, email: str = "") -> UserAccount:
+    def upsert_github_user(
+        self,
+        github_login: str,
+        github_token: str,
+        email: str = "",
+        github_scope: str = "read:user user:email",
+    ) -> UserAccount:
         enc_token = self._fernet.encrypt(github_token.encode("utf-8")).decode("utf-8") if github_token else ""
         now = datetime.now(timezone.utc).isoformat()
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM users WHERE github_login = ?", (github_login,)).fetchone()
             if row:
                 conn.execute(
-                    "UPDATE users SET github_token_enc = ?, email = COALESCE(NULLIF(?, ''), email) WHERE user_id = ?",
-                    (enc_token, email.lower().strip(), row["user_id"]),
+                    "UPDATE users SET github_token_enc = ?, github_scope = COALESCE(NULLIF(?, ''), github_scope), email = COALESCE(NULLIF(?, ''), email) WHERE user_id = ?",
+                    (enc_token, github_scope.strip(), email.lower().strip(), row["user_id"]),
                 )
                 conn.commit()
                 updated = conn.execute("SELECT * FROM users WHERE user_id = ?", (row["user_id"],)).fetchone()
@@ -249,10 +371,10 @@ class AuthStore:
             norm_email = email.lower().strip() or f"{github_login.lower()}@users.noreply.github.com"
             conn.execute(
                 """
-                INSERT INTO users (user_id, email, password_hash, github_login, github_token_enc, plan, created_at)
-                VALUES (?, ?, '', ?, ?, 'free', ?)
+                INSERT INTO users (user_id, email, password_hash, github_login, github_token_enc, github_scope, plan, created_at)
+                VALUES (?, ?, '', ?, ?, ?, 'free', ?)
                 """,
-                (user_id, norm_email, github_login, enc_token, now),
+                (user_id, norm_email, github_login, enc_token, github_scope.strip(), now),
             )
             conn.commit()
             created = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
@@ -269,8 +391,10 @@ class AuthStore:
             return ""
 
     def create_session(self, user_id: str, ttl_days: int = 7) -> str:
-        raw_token = secrets.token_urlsafe(32)
-        tok_hash = hash_session_token(raw_token)
+        user = self.get_user_by_id(user_id)
+        plan: PlanName = user.plan if user else "free"
+        jwt_token = encode_session_jwt(user_id, plan, self._jwt_secret, ttl_days=ttl_days)
+        tok_hash = hash_session_token(jwt_token)
         now = datetime.now(timezone.utc)
         expires = (now + timedelta(days=ttl_days)).isoformat()
         with self._lock, self._connect() as conn:
@@ -279,10 +403,13 @@ class AuthStore:
                 (tok_hash, user_id, expires, now.isoformat()),
             )
             conn.commit()
-        return raw_token
+        return jwt_token
 
     def get_user_by_session(self, raw_token: str) -> UserAccount | None:
         if not raw_token:
+            return None
+        claims = decode_session_jwt(raw_token, self._jwt_secret)
+        if claims is None:
             return None
         tok_hash = hash_session_token(raw_token)
         now = datetime.now(timezone.utc).isoformat()
@@ -291,9 +418,9 @@ class AuthStore:
                 """
                 SELECT u.* FROM sessions s
                 JOIN users u ON u.user_id = s.user_id
-                WHERE s.token_hash = ? AND s.expires_at > ?
+                WHERE s.token_hash = ? AND s.user_id = ? AND s.expires_at > ?
                 """,
-                (tok_hash, now),
+                (tok_hash, str(claims["sub"]), now),
             ).fetchone()
         return self._row_to_user(row) if row else None
 
@@ -304,6 +431,13 @@ class AuthStore:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM sessions WHERE token_hash = ?", (tok_hash,))
             conn.commit()
+
+    def purge_expired_sessions(self, now_iso: str | None = None) -> int:
+        cutoff = now_iso or datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (cutoff,))
+            conn.commit()
+        return int(cur.rowcount or 0)
 
     def get_usage(self, user: UserAccount) -> UsageInfo:
         month = current_month()
@@ -324,15 +458,18 @@ class AuthStore:
             bonus_scans=user.bonus_scans,
             ai_used=ai_used,
             ai_limit=ai_limit,
-            max_files=limits["max_files"],
+            max_files=int(limits["max_files"]),
             plan=user.plan,
+            deep_review=bool(limits["deep_review"]),
+            history_enabled=bool(limits["history_enabled"]),
+            export_enabled=bool(limits["export_enabled"]),
         )
 
     def check_and_increment_usage(self, user: UserAccount) -> UsageInfo:
         month = current_month()
         limits = PLAN_LIMITS[user.plan]
-        total_limit = limits["scans_per_month"] + user.bonus_scans
-        ai_limit = limits["ai_calls_per_month"]
+        total_limit = int(limits["scans_per_month"]) + user.bonus_scans
+        ai_limit = int(limits["ai_calls_per_month"])
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT scans_used, ai_used FROM usage WHERE user_id = ? AND month = ?",
@@ -342,8 +479,8 @@ class AuthStore:
             ai_used = int(row["ai_used"]) if row else 0
             if used >= total_limit:
                 raise PermissionError(
-                    f"Scan limit reached ({used}/{total_limit} scans on `{user.plan}` plan). "
-                    "Top up +10 scans (INR 1,000) or +50 scans (INR 2,000) via UPI, or sign in with GitHub."
+                    f"Monthly scan limit reached ({used}/{total_limit} scans on `{user.plan}` plan). "
+                    "Upgrade to Pro for 200 scans/month, deep LLM review, history & PDF/Markdown exports."
                 )
             if row:
                 conn.execute(
@@ -363,14 +500,17 @@ class AuthStore:
             bonus_scans=user.bonus_scans,
             ai_used=ai_used,
             ai_limit=ai_limit,
-            max_files=limits["max_files"],
+            max_files=int(limits["max_files"]),
             plan=user.plan,
+            deep_review=bool(limits["deep_review"]),
+            history_enabled=bool(limits["history_enabled"]),
+            export_enabled=bool(limits["export_enabled"]),
         )
 
     def check_and_increment_ai_usage(self, user_id: str, plan: PlanName = "guest") -> UsageInfo:
         month = current_month()
         limits = PLAN_LIMITS[plan]
-        ai_limit = limits["ai_calls_per_month"]
+        ai_limit = int(limits["ai_calls_per_month"])
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT scans_used, ai_used FROM usage WHERE user_id = ? AND month = ?",
@@ -397,11 +537,14 @@ class AuthStore:
         return UsageInfo(
             month=month,
             scans_used=scans_used,
-            scans_limit=limits["scans_per_month"],
+            scans_limit=int(limits["scans_per_month"]),
             ai_used=ai_used + 1,
             ai_limit=ai_limit,
-            max_files=limits["max_files"],
+            max_files=int(limits["max_files"]),
             plan=plan,
+            deep_review=bool(limits["deep_review"]),
+            history_enabled=bool(limits["history_enabled"]),
+            export_enabled=bool(limits["export_enabled"]),
         )
 
     def add_scan_credits(
@@ -445,16 +588,19 @@ class AuthStore:
         amount_inr: int,
         scans_added: int,
         upi_id: str,
+        expires_at: str = "",
     ) -> None:
-        now = datetime.now(timezone.utc).isoformat()
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        exp = expires_at or (now_dt + timedelta(minutes=15)).isoformat()
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO upi_orders (
-                    order_id, user_id, pack_id, amount_inr, scans_added, upi_id, utr, status, created_at, paid_at
-                ) VALUES (?, ?, ?, ?, ?, ?, '', 'pending', ?, '')
+                    order_id, user_id, pack_id, amount_inr, scans_added, upi_id, utr, status, created_at, paid_at, expires_at, reject_reason
+                ) VALUES (?, ?, ?, ?, ?, ?, '', 'pending', ?, '', ?, '')
                 """,
-                (order_id, user_id, pack_id, amount_inr, scans_added, upi_id, now),
+                (order_id, user_id, pack_id, amount_inr, scans_added, upi_id, now, exp),
             )
             conn.commit()
 
@@ -474,11 +620,35 @@ class AuthStore:
             ).fetchone()
         return dict(row) if row else None
 
+    def list_upi_orders(
+        self,
+        statuses: tuple[str, ...] = ("pending_review", "pending"),
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        placeholders = ", ".join("?" for _ in statuses)
+        sql = (
+            f"SELECT o.*, COALESCE(u.email, '') AS user_email, COALESCE(u.github_login, '') AS github_login, "
+            f"COALESCE(u.plan, '') AS user_plan "
+            f"FROM upi_orders o LEFT JOIN users u ON o.user_id = u.user_id "
+            f"WHERE o.status IN ({placeholders}) ORDER BY o.created_at DESC LIMIT ?"
+        )
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(sql, (*statuses, limit)).fetchall()
+        return [dict(r) for r in rows]
+
     def mark_upi_order_review(self, order_id: str, utr: str) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
-                "UPDATE upi_orders SET status = 'pending_review', utr = ? WHERE order_id = ?",
+                "UPDATE upi_orders SET status = 'pending_review', utr = ?, reject_reason = '' WHERE order_id = ?",
                 (utr.strip(), order_id),
+            )
+            conn.commit()
+
+    def mark_upi_order_rejected(self, order_id: str, reason: str = "") -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE upi_orders SET status = 'rejected', reject_reason = ? WHERE order_id = ?",
+                (reason.strip() or "Payment could not be matched in bank statement.", order_id),
             )
             conn.commit()
 
@@ -486,7 +656,7 @@ class AuthStore:
         now = datetime.now(timezone.utc).isoformat()
         with self._lock, self._connect() as conn:
             conn.execute(
-                "UPDATE upi_orders SET status = 'paid', utr = ?, paid_at = ? WHERE order_id = ?",
+                "UPDATE upi_orders SET status = 'paid', utr = ?, paid_at = ?, reject_reason = '' WHERE order_id = ?",
                 (utr, now, order_id),
             )
             conn.commit()

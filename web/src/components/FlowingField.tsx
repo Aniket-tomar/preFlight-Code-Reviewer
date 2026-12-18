@@ -67,8 +67,8 @@ export function FlowingField() {
 
           ctx.fillStyle =
             crestHighlight > 0.45
-              ? `rgba(155, 152, 172, ${alpha.toFixed(3)})`
-              : `rgba(128, 126, 145, ${(alpha * 0.78).toFixed(3)})`;
+              ? `rgba(218, 218, 224, ${alpha.toFixed(3)})`
+              : `rgba(148, 148, 156, ${(alpha * 0.72).toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(x, y, radius, 0, Math.PI * 2);
           ctx.fill();

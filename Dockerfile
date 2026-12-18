@@ -1,34 +1,52 @@
-FROM python:3.13-slim
+FROM python:3.13-slim-bookworm AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PREFLIGHT_DATA_DIR=/app/data \
     UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    PATH="/app/.venv/bin:$PATH"
+    UV_LINK_MODE=copy
 
-WORKDIR /app
+WORKDIR /build
 
-RUN apt-get update && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir uv==0.11.2
+RUN pip install --no-cache-dir uv==0.11.2
 
-# Cache dependency install separately from src/ edits for fast rebuilds
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY README.md ./
 COPY src ./src
-RUN uv sync --frozen --no-dev \
-    && useradd --create-home --shell /bin/bash appuser \
-    && mkdir -p /app/data \
+RUN uv sync --frozen --no-dev
+
+FROM python:3.13-slim-bookworm AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    PREFLIGHT_DATA_DIR=/app/data \
+    PREFLIGHT_ENV=production \
+    PREFLIGHT_LOG_FORMAT=json \
+    PREFLIGHT_ALLOW_LOCAL_TARGETS=false \
+    PREFLIGHT_WORKER_ISOLATION=subprocess \
+    TMPDIR=/tmp
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 appuser \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash appuser
+
+COPY --from=builder --chown=appuser:appuser /build/.venv /app/.venv
+COPY --from=builder --chown=appuser:appuser /build/src /app/src
+COPY --from=builder --chown=appuser:appuser /build/pyproject.toml /build/README.md ./
+
+RUN mkdir -p /app/data/reports /app/data/uploads \
     && chown -R appuser:appuser /app
 
-USER appuser
+USER 10001:10001
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD python -c "import os, urllib.request; port=os.environ.get('PORT','8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/health', timeout=3)"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD python -c "import os, urllib.request; port=os.environ.get('PORT','8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3)"
 
 CMD ["sh", "-c", "preflight serve --host 0.0.0.0 --port ${PORT:-8000}"]

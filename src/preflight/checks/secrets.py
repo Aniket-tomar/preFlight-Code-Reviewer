@@ -10,6 +10,7 @@ from pathlib import Path
 
 from preflight.checks import is_test_file, make_finding_id, mask_secret
 from preflight.models import Category, Finding, Severity
+from preflight.sandbox import run_subprocess_with_group_kill
 
 SECRET_PATTERNS: list[tuple[str, str, Severity, re.Pattern[str]]] = [
     (
@@ -94,10 +95,8 @@ def _run_gitleaks(root: Path) -> tuple[list[Finding], bool]:
     if not exe:
         return [], False
     try:
-        proc = subprocess.run(
+        proc = run_subprocess_with_group_kill(
             [exe, "detect", "--source", str(root), "--no-git", "--report-format", "json", "--report-path", "-", "--exit-code", "0"],
-            capture_output=True,
-            text=True,
             timeout=60,
         )
         if not proc.stdout.strip():

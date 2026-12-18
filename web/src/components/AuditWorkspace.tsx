@@ -10,7 +10,7 @@ import { LoginModal } from "@/components/LoginModal";
 import { PreflightLogo } from "@/components/PreflightLogo";
 import { ReportView } from "@/components/ReportView";
 import { ScanForm } from "@/components/ScanForm";
-import { consumeAuthTokenFromHash, deleteScan, getAuthMe, getLlmStatus, getScanDetail, listScans, loginAsGuest } from "@/lib/api";
+import { consumeAuthTokenFromHash, createDemoScan, deleteScan, getAuthMe, getLlmStatus, getScanDetail, listScans, loginAsGuest } from "@/lib/api";
 import type { AuthMeResponse, LlmConfigInput, LlmStatusResponse, ScanDetailResponse, ScanJob, UpiConfirmResponse, UsageInfo, UserAccount } from "@/lib/types";
 
 export function AuditWorkspace() {
@@ -49,13 +49,21 @@ export function AuditWorkspace() {
 
   useEffect(() => {
     consumeAuthTokenFromHash();
+    let requestedDemo: "vulnerable-vibe-saas" | "production-ready-api" | null = null;
     if (typeof window !== "undefined") {
       const sp = new URLSearchParams(window.location.search);
       const ghErr = sp.get("oauth_error");
+      const demoParam = sp.get("demo");
+      if (demoParam === "vulnerable-vibe-saas" || demoParam === "production-ready-api") {
+        requestedDemo = demoParam;
+        sp.delete("demo");
+      }
       if (ghErr) {
         setOauthError(`GitHub login error: ${ghErr}`);
         setLoginModalOpen(true);
         sp.delete("oauth_error");
+      }
+      if (ghErr || requestedDemo) {
         const qs = sp.toString();
         window.history.replaceState(null, "", window.location.pathname + (qs ? `?${qs}` : ""));
       }
@@ -65,10 +73,26 @@ export function AuditWorkspace() {
       try {
         const [me, items, llm] = await Promise.all([getAuthMe(), listScans(), getLlmStatus().catch(() => null)]);
         if (cancelled) return;
+        let currentMe = me;
         setAuth(me);
         setJobs(items);
         if (llm) setLlmStatus(llm);
         setApiError("");
+
+        if (requestedDemo) {
+          if (!currentMe.user) {
+            const guest = await loginAsGuest();
+            if (cancelled) return;
+            currentMe = { ...currentMe, user: guest.user, usage: guest.usage };
+            setAuth(currentMe);
+          }
+          const demoJob = await createDemoScan({ preset: requestedDemo, llm_provider: "auto" });
+          if (cancelled) return;
+          setJobs((prev) => [demoJob, ...prev]);
+          setSelectedJobId(demoJob.job_id);
+          return;
+        }
+
         if (!me.user) {
           setLoginModalOpen(true);
         }
@@ -185,18 +209,18 @@ export function AuditWorkspace() {
   );
 
   return (
-    <div className="relative min-h-screen overflow-x-hidden bg-[#13111c] text-zinc-100">
-      {/* Subtle neutral glow & flowing dot horizon */}
+    <div className="relative min-h-screen overflow-x-hidden bg-black text-zinc-100">
+      {/* Subtle monochrome specular light & horizon dot field */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 h-[460px] bg-[radial-gradient(ellipse_75%_55%_at_50%_10%,rgba(255,255,255,0.03),transparent_78%)]"
+        className="pointer-events-none fixed inset-x-0 top-0 h-[440px] bg-[radial-gradient(ellipse_75%_55%_at_50%_0%,rgba(255,255,255,0.045),transparent_75%)]"
       />
-      <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 h-[380px] opacity-45">
+      <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 h-[360px] opacity-35">
         <FlowingField />
-        <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#12101b]/45 to-[#13111c]" />
+        <div className="absolute inset-0 bg-gradient-to-b from-transparent via-black/50 to-black" />
       </div>
 
-      <header className="relative z-20 border-b border-white/10 bg-[#13111c]/85 backdrop-blur-md">
+      <header className="relative z-20 border-b border-white/[0.08] bg-black/80 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-6 px-6">
           <div className="flex items-center gap-3">
             <button
@@ -210,8 +234,7 @@ export function AuditWorkspace() {
             </button>
 
             <Link href="/" className="inline-flex items-center gap-2.5 text-left">
-              <PreflightLogo size={28} />
-              <span className="text-base font-semibold tracking-tight text-white">Preflight</span>
+              <PreflightLogo size={24} withWordmark />
             </Link>
             {llmStatus?.configured && (
               <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-zinc-400">
@@ -231,9 +254,10 @@ export function AuditWorkspace() {
             <button
               type="button"
               onClick={() => setSelectedJobId(null)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#5c487d] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#6b5590]"
+              data-cursor="New audit"
+              className="obsidian-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-white transition-colors"
             >
-              <Plus className="h-4 w-4" strokeWidth={1.8} />
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.8} />
               <span>New audit</span>
             </button>
           </div>
@@ -253,7 +277,7 @@ export function AuditWorkspace() {
         />
 
         <aside
-          className={`relative flex h-full w-72 max-w-[85vw] flex-col border-r border-white/10 bg-[#0f0d1a]/95 p-5 backdrop-blur-md transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`relative flex h-full w-72 max-w-[85vw] flex-col border-r border-white/10 bg-[#09090b]/95 p-5 backdrop-blur-xl transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             drawerOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >
@@ -371,7 +395,7 @@ export function AuditWorkspace() {
                 setSelectedJobId(null);
                 setDrawerOpen(false);
               }}
-              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#5c487d] text-xs font-medium text-white transition-colors hover:bg-[#6b5590]"
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-full bg-white text-xs font-medium text-black transition-colors hover:bg-zinc-200"
             >
               <Plus className="h-4 w-4" strokeWidth={1.5} />
               <span>New audit</span>
@@ -394,6 +418,7 @@ export function AuditWorkspace() {
             llmConfig={llmConfig}
             onLlmConfigChange={setLlmConfig}
             llmStatus={llmStatus}
+            exportEnabled={auth?.usage ? !!auth.usage.export_enabled : true}
           />
         ) : (
           <ScanForm
@@ -402,9 +427,11 @@ export function AuditWorkspace() {
             onLlmConfigChange={setLlmConfig}
             llmStatus={llmStatus}
             githubConnected={!!auth?.user?.has_github_token}
+            githubPrivateAccess={!!auth?.user?.github_private_access}
             githubOAuthEnabled={!!auth?.github_oauth_enabled}
             onOpenBilling={() => setBillingModalOpen(true)}
             onOpenLogin={() => setLoginModalOpen(true)}
+            onEnsureSession={handleEnsureSession}
           />
         )}
       </main>

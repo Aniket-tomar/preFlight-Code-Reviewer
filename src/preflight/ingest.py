@@ -137,6 +137,7 @@ def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
 
     dest_resolved = dest_dir.resolve()
     total_uncompressed = 0
+    chunk_size = 65_536
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         infos = zf.infolist()
@@ -144,13 +145,15 @@ def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
             raise IngestError(f"Zip archive exceeds max entry count ({MAX_ZIP_ENTRIES}).")
 
         for info in infos:
+            if "\x00" in info.filename or info.filename.startswith(("/", "\\")) or ":" in info.filename.split("/")[0]:
+                raise IngestError(f"Unsafe path inside zip archive: {info.filename}")
+
             # Guard against symlinks in zip external_attr (POSIX S_IFLNK = 0o120000)
             is_symlink = ((info.external_attr >> 16) & 0o170000) == 0o120000
             if is_symlink:
                 raise IngestError(f"Unsafe symlink inside zip archive: {info.filename}")
 
-            total_uncompressed += info.file_size
-            if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+            if info.file_size > MAX_ZIP_UNCOMPRESSED_BYTES:
                 raise IngestError("Zip archive exceeds maximum uncompressed size (100 MB).")
 
             if info.compress_size > 0 and (info.file_size / info.compress_size) > MAX_ZIP_RATIO:
@@ -161,7 +164,24 @@ def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
             if target_path != dest_resolved and dest_resolved not in target_path.parents:
                 raise IngestError(f"Unsafe path traversal inside zip archive: {info.filename}")
 
-        zf.extractall(dest_resolved)
+            if info.is_dir():
+                target_path.mkdir(parents=True, exist_ok=True)
+                continue
+
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            written_entry_bytes = 0
+            with zf.open(info, "r") as src, target_path.open("wb") as dst:
+                while True:
+                    chunk = src.read(chunk_size)
+                    if not chunk:
+                        break
+                    written_entry_bytes += len(chunk)
+                    total_uncompressed += len(chunk)
+                    if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+                        raise IngestError("Zip archive exceeds maximum uncompressed size (100 MB).")
+                    if info.compress_size > 0 and written_entry_bytes > 1_000_000 and (written_entry_bytes / info.compress_size) > MAX_ZIP_RATIO:
+                        raise IngestError(f"Suspicious compression ratio (zip bomb check): {info.filename}")
+                    dst.write(chunk)
 
     # Unwrap single top-level directory if zip was created by GitHub/Finder
     children = [p for p in dest_resolved.iterdir() if p.name != "__MACOSX"]

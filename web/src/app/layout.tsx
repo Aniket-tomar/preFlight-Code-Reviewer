@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Newsreader } from "next/font/google";
+import { CustomCursor } from "@/components/CustomCursor";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -19,9 +20,9 @@ const editorialSerif = Newsreader({
 });
 
 export const metadata: Metadata = {
-  title: "Preflight — Pre-ship code verification",
+  title: "preFlight — Break it before they do",
   description:
-    "Architecture mapping, static and production-readiness checks, codebase Q&A, and live route verification.",
+    "Adversarial pre-ship code verification: architecture mapping, AST security & SaaS hardening checks, and codebase Q&A.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -30,7 +31,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} ${editorialSerif.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-[#13111c] text-zinc-100 flex flex-col selection:bg-zinc-200 selection:text-black">
+      <body className="min-h-full bg-black text-zinc-100 flex flex-col selection:bg-white selection:text-black">
+        <CustomCursor />
         {children}
       </body>
     </html>

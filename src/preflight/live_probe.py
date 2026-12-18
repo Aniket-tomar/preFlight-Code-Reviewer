@@ -15,6 +15,7 @@ import httpx
 
 from preflight.checks import make_finding_id, mask_secret
 from preflight.checks.secrets import SECRET_PATTERNS
+from preflight.hardening import validate_public_http_url
 from preflight.models import Category, Finding, LiveProbeSummary, RepoMap, Severity
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -41,10 +42,9 @@ def _get_machine_hmac_key() -> bytes:
     return new_key
 
 
-def normalize_base_url(url: str) -> str:
-    parsed = urlparse(url.strip())
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise ValueError(f"Invalid URL (must start with http:// or https://): {url}")
+def normalize_base_url(url: str, *, allow_localhost: bool = True) -> str:
+    cleaned = validate_public_http_url(url.strip(), allow_localhost=allow_localhost)
+    parsed = urlparse(cleaned)
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
@@ -436,7 +436,7 @@ def run_live_probes(
                     js_resp = client.get(full_js_url)
                     probes_run += 1
                     if js_resp.status_code == 200 and len(js_resp.text) < 2_000_000:
-                        for rule_id, title, sev, pat, in SECRET_PATTERNS[:7]:
+                        for rule_id, title, _sev, pat, in SECRET_PATTERNS[:7]:
                             m = pat.search(js_resp.text)
                             if m:
                                 val = m.group(1) if m.lastindex else m.group(0)

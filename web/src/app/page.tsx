@@ -1,19 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, Copy } from "lucide-react";
-import AnimatedContent from "@/components/AnimatedContent";
-import { FlowingField } from "@/components/FlowingField";
+import { motion } from "motion/react";
+import { ArrowRight, Check, Terminal } from "lucide-react";
+import { BreakItShowcase } from "@/components/BreakItShowcase";
+import { FractureCube3D } from "@/components/FractureCube3D";
+import { MorphNav } from "@/components/MorphNav";
 import { PreflightLogo } from "@/components/PreflightLogo";
 import { consumeAuthTokenFromHash } from "@/lib/api";
 
-const CLI_SNIPPET = "uvx preflight-audit scan . --context \"Describe what your app does\"";
+const CLI_SNIPPET = 'uvx preflight-audit scan . --context "Multi-tenant SaaS API"';
 
 export default function LandingPage() {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
+  const [fractured, setFractured] = useState(false);
 
   // Consume #token=... from GitHub OAuth callback (or forward oauth_error) directly into /audit.
   useEffect(() => {
@@ -28,7 +31,7 @@ export default function LandingPage() {
     }
   }, [router]);
 
-  async function handleCopyCli() {
+  const handleCopyCli = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(CLI_SNIPPET);
       setCopied(true);
@@ -36,78 +39,181 @@ export default function LandingPage() {
     } catch {
       // Clipboard unavailable
     }
-  }
+  }, []);
+
+  const toggleFracture = useCallback(() => {
+    setFractured((v) => !v);
+  }, []);
+
+  // Keyboard-first navigation inspired by Resend (A = Audit, D = Demo, B = Break 3D Cube, C = Copy CLI)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      const key = e.key.toLowerCase();
+      if (key === "b") {
+        e.preventDefault();
+        setFractured((v) => !v);
+      } else if (key === "a") {
+        router.push("/audit");
+      } else if (key === "d") {
+        router.push("/audit?demo=vulnerable-vibe-saas");
+      } else if (key === "c") {
+        void handleCopyCli();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [router, handleCopyCli]);
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[#13111c] text-zinc-100">
-      {/* Subtle neutral depth highlight behind hero */}
+    <div className="relative min-h-screen overflow-x-hidden bg-black text-zinc-100">
+      {/* Resend-inspired pure black ambient geometry: diagonal floor reflection beam & subtle top specular wash */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[620px] bg-[radial-gradient(ellipse_75%_55%_at_50%_26%,rgba(255,255,255,0.035),transparent_78%)]"
-      />
+        className="pointer-events-none fixed inset-0 overflow-hidden"
+      >
+        <div className="absolute -top-44 right-[-10%] h-[640px] w-[780px] rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.055)_0%,transparent_68%)]" />
+        <div
+          className="absolute top-[52vh] left-[-15%] h-[220px] w-[135%] -rotate-[11deg] bg-[linear-gradient(180deg,rgba(255,255,255,0.045)_0%,rgba(255,255,255,0.008)_38%,transparent_100%)] blur-xl"
+        />
+      </div>
 
-      {/* Centered Hero Section with Flowing Dot-Terrain Background */}
-      <section className="relative z-10 flex min-h-screen flex-col items-center justify-center px-6 py-16">
-        <div className="pointer-events-none absolute inset-0">
-          <FlowingField />
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-[#12101b]" />
-        </div>
+      <MorphNav onCopyCli={() => void handleCopyCli()} />
 
-        <div className="relative z-10 mx-auto flex max-w-4xl flex-col items-center text-center">
-          <AnimatedContent trigger="mount" distance={22} duration={0.7}>
-            <div className="animate-float-slow flex flex-col items-center">
-              <div className="mb-6 inline-flex items-center gap-3 rounded-full border border-white/10 bg-[#0f0d1a]/85 px-4 py-1.5 backdrop-blur-sm">
-                <PreflightLogo size={24} />
-                <span className="text-sm font-medium tracking-tight text-white">Preflight</span>
-                <span className="text-xs text-zinc-500">·</span>
-                <span className="text-xs text-zinc-300">Pre-Ship Auditor</span>
+      {/* Asymmetric Split Hero (Editorial Serif Left + Interactive 3D Obsidian Monolith Right) */}
+      <section className="relative z-10 mx-auto flex min-h-screen max-w-[1320px] items-center px-6 pt-24 pb-16">
+        <div className="grid w-full items-center gap-12 lg:grid-cols-[1.05fr_0.95fr] lg:gap-8">
+          {/* Left Text Column */}
+          <div className="max-w-xl">
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <div className="mb-6 inline-flex items-center gap-2.5 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1 text-xs text-zinc-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span>Code-to-live pre-ship stress auditor</span>
               </div>
 
-              <h1 className="font-serif text-5xl font-medium leading-[1.03] tracking-[-0.02em] text-white sm:text-7xl md:text-[5.5rem]">
-                Is your vibe-coded
+              <h1 className="font-serif text-5xl font-normal leading-[0.99] tracking-[-0.025em] text-white sm:text-7xl lg:text-[5.15rem]">
+                Break it before
                 <br />
-                <span className="text-zinc-200">project safe?</span>
+                they do
               </h1>
-            </div>
-          </AnimatedContent>
+            </motion.div>
 
-          <AnimatedContent trigger="mount" distance={18} duration={0.7} delay={0.12}>
-            <p className="mt-6 max-w-xl text-base leading-relaxed text-zinc-400 sm:text-lg">
-              Audit AI-generated repos in seconds on Preflight. Map your codebase, catch leaked secrets &amp; production bugs, and verify live routes before shipping.
-            </p>
-          </AnimatedContent>
+            <motion.p
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+              className="mt-6 max-w-lg text-base leading-7 text-zinc-400 sm:text-[17px]"
+            >
+              Is your vibe-coded project safe to ship? Map subsystem blast radius, catch leaked secrets, SQL injection, and unsigned webhooks, and generate agent-ready fixes in seconds.
+            </motion.p>
 
-          <AnimatedContent trigger="mount" distance={16} duration={0.7} delay={0.22}>
-            <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="mt-9 flex flex-wrap items-center gap-4"
+            >
               <Link
                 href="/audit"
-                className="group inline-flex h-11 items-center gap-2.5 rounded-lg bg-[#5c487d] px-6 text-sm font-medium text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#6b5590] active:translate-y-0"
+                data-cursor="Launch auditor"
+                data-cursor-key="A"
+                className="obsidian-pill group inline-flex h-11 items-center gap-2.5 rounded-full px-6 text-sm font-medium text-white transition-colors"
               >
-                <span>Let&apos;s go</span>
-                <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" strokeWidth={2} />
+                <span>Get started</span>
+                <ArrowRight
+                  className="h-4 w-4 text-zinc-300 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-white"
+                  strokeWidth={1.7}
+                />
               </Link>
 
               <button
                 type="button"
                 onClick={() => void handleCopyCli()}
-                className="inline-flex h-11 items-center gap-2 rounded-lg border border-white/15 bg-[#0f0d1a] px-5 text-sm font-medium text-zinc-200 transition-colors hover:border-white/30 hover:bg-[#191626] hover:text-white"
+                data-cursor="Copy CLI command"
+                data-cursor-key="C"
+                className="inline-flex h-11 items-center gap-2 rounded-full px-3 text-sm text-zinc-400 transition-colors hover:text-white"
               >
                 {copied ? (
                   <>
-                    <Check className="h-4 w-4 text-[#10b981]" strokeWidth={2} />
-                    <span>Copied CLI</span>
+                    <Check className="h-4 w-4 text-emerald-400" strokeWidth={1.8} />
+                    <span className="text-white">Copied setup command</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-4 w-4 text-zinc-400" strokeWidth={1.8} />
-                    <span>Copy CLI scan</span>
+                    <Terminal className="h-4 w-4 text-zinc-500" strokeWidth={1.6} />
+                    <span>Setup CLI</span>
                   </>
                 )}
               </button>
-            </div>
-          </AnimatedContent>
+            </motion.div>
+
+            {/* Subtle keyboard shortcut legend */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.6, delay: 0.32 }}
+              className="mt-10 hidden items-center gap-5 text-xs text-zinc-500 sm:flex"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="rounded border border-white/12 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                  A
+                </kbd>
+                <span>Open auditor</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="rounded border border-white/12 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                  B
+                </kbd>
+                <span>Fracture 3D core</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="rounded border border-white/12 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                  D
+                </kbd>
+                <span>1-click vulnerable demo</span>
+              </span>
+            </motion.div>
+          </div>
+
+          {/* Right Interactive 3D Obsidian Monolith */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.75, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+            className="flex items-center justify-center"
+          >
+            <FractureCube3D fractured={fractured} onToggleFracture={toggleFracture} />
+          </motion.div>
         </div>
       </section>
+
+      <BreakItShowcase
+        cliSnippet={CLI_SNIPPET}
+        copied={copied}
+        onCopyCli={() => void handleCopyCli()}
+      />
+
+      <footer className="relative z-10 border-t border-white/[0.07] py-10">
+        <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-4 px-6 text-xs text-zinc-500">
+          <PreflightLogo size={20} withWordmark wordmarkClassName="text-sm font-semibold tracking-tight text-zinc-200" />
+          <div className="flex items-center gap-6">
+            <Link href="/audit" className="transition-colors hover:text-zinc-200">
+              Workspace
+            </Link>
+            <Link href="/audit?demo=vulnerable-vibe-saas" className="transition-colors hover:text-zinc-200">
+              Sample Demo
+            </Link>
+            <span>Read-only pre-ship verification</span>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

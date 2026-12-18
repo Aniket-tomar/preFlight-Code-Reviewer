@@ -81,7 +81,10 @@ def open_db(db_path: Path, database_url: str | None = None) -> DatabaseConnectio
         import psycopg
         from psycopg.rows import dict_row
 
-        conn = psycopg.connect(resolved, row_factory=dict_row)
+        dsn = resolved
+        if "connect_timeout=" not in dsn:
+            dsn = f"{dsn}{'&' if '?' in dsn else '?'}connect_timeout=5"
+        conn = psycopg.connect(dsn, row_factory=dict_row)
         return DatabaseConnection(conn, backend="postgres")
 
     conn = sqlite3.connect(str(db_path), check_same_thread=False)

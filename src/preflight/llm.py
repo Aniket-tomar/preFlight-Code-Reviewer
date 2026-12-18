@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from preflight.checks import make_finding_id
 from preflight.models import Category, FileGroup, Finding, RepoMap, Severity
+from preflight.observability import TokenUsageTracker
 
 
 @dataclass
@@ -275,6 +276,7 @@ def triage_findings(
     chat_model: BaseChatModel,
     root: Path,
     findings: list[Finding],
+    token_tracker: TokenUsageTracker | None = None,
 ) -> list[Finding]:
     """Use a LangChain structured-output chain to triage static findings."""
     candidates = [
@@ -299,7 +301,8 @@ def triage_findings(
 
     try:
         chain = TRIAGE_PROMPT | chat_model.with_structured_output(TriageResponse)
-        parsed = chain.invoke({"findings_json": json.dumps(items_payload, indent=2)})
+        invoke_cfg = {"callbacks": [token_tracker.as_langchain_callback()]} if token_tracker else None
+        parsed = chain.invoke({"findings_json": json.dumps(items_payload, indent=2)}, config=invoke_cfg)
         if not isinstance(parsed, TriageResponse):
             parsed = TriageResponse.model_validate(parsed)
     except Exception:
@@ -329,6 +332,7 @@ def review_architecture_and_intent(
     root: Path,
     repo_map: RepoMap,
     context_text: str = "",
+    token_tracker: TokenUsageTracker | None = None,
 ) -> tuple[str, list[Finding]]:
     """Review high-risk files via LangChain for cross-file logic flaws and intent mismatches."""
     priority_groups = (
@@ -359,13 +363,15 @@ def review_architecture_and_intent(
 
     try:
         chain = ARCH_PROMPT | chat_model.with_structured_output(ArchReviewResponse)
+        invoke_cfg = {"callbacks": [token_tracker.as_langchain_callback()]} if token_tracker else None
         parsed = chain.invoke(
             {
                 "context_text": context_text or "Not provided",
                 "frameworks": ", ".join(repo_map.frameworks) or "None detected",
                 "route_count": len(repo_map.discovered_routes),
                 "files_json": json.dumps(file_excerpts, indent=2),
-            }
+            },
+            config=invoke_cfg,
         )
         if not isinstance(parsed, ArchReviewResponse):
             parsed = ArchReviewResponse.model_validate(parsed)
@@ -393,3 +399,28 @@ def review_architecture_and_intent(
         )
 
     return parsed.executive_summary, llm_findings
+
+
+def summarize_scan_short(
+    chat_model: BaseChatModel,
+    repo_map: RepoMap,
+    findings: list[Finding],
+    token_tracker: TokenUsageTracker | None = None,
+) -> str:
+    """Single-call concise LLM executive summary for the Free tier (no deep multi-file triage)."""
+    top_rules = [f"- [{f.severity.value}] {f.title} ({f.file}:{f.line_start})" for f in findings[:8]]
+    prompt = (
+        "Summarize the production readiness of this codebase in 2 concise sentences.\n"
+        f"Frameworks: {', '.join(repo_map.frameworks) or 'None'}\n"
+        f"Files scanned: {repo_map.total_files}, Routes: {len(repo_map.discovered_routes)}\n"
+        f"Top tool findings ({len(findings)} total):\n" + ("\n".join(top_rules) or "None")
+    )
+    try:
+        invoke_cfg = {"callbacks": [token_tracker.as_langchain_callback()]} if token_tracker else None
+        msg = chat_model.invoke(prompt, config=invoke_cfg)
+        if token_tracker is not None and token_tracker.total_tokens == 0:
+            token_tracker.record_from_message(msg)
+        content = getattr(msg, "content", msg)
+        return str(content).strip()[:600]
+    except Exception:
+        return ""

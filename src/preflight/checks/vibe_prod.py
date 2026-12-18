@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from preflight.checks import is_test_file, make_finding_id
-from preflight.models import Category, FileGroup, Finding, RepoMap, Severity
+from preflight.models import Category, Finding, RepoMap, Severity
 
 DEBUG_TRUE_RE = re.compile(r"""(?i)^(?:[A-Za-z0-9_.]*DEBUG\s*[:=]\s*True\b|.*?\bapp\.run\([^)]*debug\s*=\s*True\b)""")
 WILDCARD_CORS_RE = re.compile(r"""allow_origins\s*=\s*\[\s*['"]\*['"]\s*\]|origin\s*:\s*['"]\*['"]|Access-Control-Allow-Origin['"]?\s*[:=]\s*['"]\*['"]""")

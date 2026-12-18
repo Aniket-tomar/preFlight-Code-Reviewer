@@ -1,0 +1,54 @@
+FROM python:3.13-slim-bookworm AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
+
+WORKDIR /build
+
+RUN pip install --no-cache-dir uv==0.11.2
+
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+COPY README.md ./
+COPY src ./src
+RUN uv sync --frozen --no-dev
+
+FROM python:3.13-slim-bookworm AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    PREFLIGHT_DATA_DIR=/app/data \
+    PREFLIGHT_ENV=production \
+    PREFLIGHT_LOG_FORMAT=json \
+    PREFLIGHT_WORKER_ISOLATION=subprocess \
+    PREFLIGHT_SANDBOX_EGRESS_MODE=llm-only \
+    PREFLIGHT_SCAN_TIMEOUT_SECONDS=300 \
+    PREFLIGHT_SCAN_CPU_SECONDS=180 \
+    PREFLIGHT_SCAN_MEMORY_MB=1024 \
+    PREFLIGHT_REPORT_RETENTION_DAYS=30 \
+    TMPDIR=/tmp
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 appuser \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash appuser
+
+COPY --from=builder --chown=appuser:appuser /build/.venv /app/.venv
+COPY --from=builder --chown=appuser:appuser /build/src /app/src
+COPY --from=builder --chown=appuser:appuser /build/pyproject.toml /build/README.md ./
+
+RUN mkdir -p /app/data/reports /app/data/uploads \
+    && chown -R appuser:appuser /app
+
+USER 10001:10001
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD python -c "import os, redis; url=os.environ.get('PREFLIGHT_REDIS_URL','redis://127.0.0.1:6379/0'); redis.Redis.from_url(url, socket_connect_timeout=3).ping()"
+
+CMD ["sh", "-c", "preflight worker --redis-url ${PREFLIGHT_REDIS_URL:-redis://redis:6379/0} --data-dir ${PREFLIGHT_DATA_DIR:-/app/data}"]

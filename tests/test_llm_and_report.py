@@ -21,7 +21,7 @@ from preflight.llm import (
     review_architecture_and_intent,
     triage_findings,
 )
-from preflight.models import Category, FileGroup, FileSummary, RepoMap, ScanConfig, Severity, Finding
+from preflight.models import Category, FileGroup, FileSummary, Finding, RepoMap, ScanConfig, Severity
 from preflight.pipeline import run_scan
 from preflight.report import default_report_dir, extract_repo_name, write_report_bundle
 

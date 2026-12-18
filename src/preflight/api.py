@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import html
 import json
 import os
 import re
@@ -17,31 +16,19 @@ from typing import Literal
 from urllib.parse import urlencode, urlparse
 
 import httpx
-from fastapi import BackgroundTasks, Cookie, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import Cookie, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from preflight import __version__
 from preflight.auth import PLAN_LIMITS, AuthStore, UserAccount
 from preflight.billing import (
-    SCAN_PACKS,
     BillingProvider,
     CheckoutSessionResponse,
-    PackId,
-    UpiOrderResponse,
-    approve_upi_order,
-    confirm_upi_payment,
     create_checkout_session,
-    create_upi_order,
-    get_payment_signing_key,
-    get_upi_order_status,
-    notify_owner_upi_pending,
     process_razorpay_webhook,
     process_stripe_webhook,
-    process_upi_notify_webhook,
-    reject_upi_order,
-    verify_email_action_token,
 )
 from preflight.db import is_postgres_url, resolve_database_url
 from preflight.diff import ScanDiff, compare_scans, generate_github_workflow
@@ -151,20 +138,6 @@ class ToggleMonitorRequest(BaseModel):
 
 class CheckoutRequest(BaseModel):
     provider: BillingProvider = "sandbox"
-
-
-class CreateUpiOrderRequest(BaseModel):
-    pack_id: PackId = "pack_10"
-
-
-class ConfirmUpiOrderRequest(BaseModel):
-    order_id: str = Field(..., min_length=4)
-    utr: str = Field(default="", max_length=64)
-
-
-class AdminUpiActionRequest(BaseModel):
-    order_id: str = Field(..., min_length=4)
-    reason: str = Field(default="", max_length=240)
 
 
 def _unique_report_dir(reports_root: Path, repo_name: str, job_id: str) -> Path:
@@ -302,7 +275,6 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
     store = JobStore(db_path)
     auth_store = AuthStore(db_path)
     monitor_store = MonitorStore(db_path)
-    payment_signing_key = get_payment_signing_key(base_dir)
     rate_limiter = build_rate_limiter(configured_rate_limit_rpm(), window_seconds=60, prefix="preflight:rl:api")
     ai_rate_limiter = build_rate_limiter(configured_ai_rate_limit_rpm(), window_seconds=60, prefix="preflight:rl:ai")
     auth_rate_limiter = build_rate_limiter(configured_auth_rate_limit_rpm(), window_seconds=60, prefix="preflight:rl:auth")
@@ -412,7 +384,7 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
             token = session_cookie.strip()
         return auth_store.get_user_by_session(token) if token else None
 
-    def _is_payment_admin(user: UserAccount | None, admin_key: str = "") -> bool:
+    def _is_admin(user: UserAccount | None, admin_key: str = "") -> bool:
         expected_key = os.environ.get("PREFLIGHT_ADMIN_KEY", "").strip()
         if expected_key and admin_key.strip() and hmac.compare_digest(expected_key, admin_key.strip()):
             return True
@@ -425,8 +397,8 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
                     return True
         return False
 
-    def _require_payment_admin(user: UserAccount | None, admin_key: str = "") -> None:
-        if not _is_payment_admin(user, admin_key):
+    def _require_admin(user: UserAccount | None, admin_key: str = "") -> None:
+        if not _is_admin(user, admin_key):
             raise HTTPException(
                 status_code=403,
                 detail="Owner/admin authentication required (configure PREFLIGHT_ADMIN_KEY or PREFLIGHT_ADMIN_EMAILS).",
@@ -577,7 +549,7 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
         x_admin_key: str = Header(default="", alias="X-Admin-Key"),
     ) -> dict:
         user = _current_user(authorization, session_cookie)
-        _require_payment_admin(user, x_admin_key)
+        _require_admin(user, x_admin_key)
         res = purge_expired_reports(base_dir, retention_days=retention_days)
         return res.model_dump(mode="json")
 
@@ -601,12 +573,7 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
             "billing_mode": os.environ.get("PREFLIGHT_BILLING_MODE", "sandbox"),
             "stripe_enabled": bool(os.environ.get("STRIPE_SECRET_KEY") and os.environ.get("STRIPE_PRO_PRICE_ID")),
             "razorpay_enabled": bool(os.environ.get("RAZORPAY_KEY_ID") and os.environ.get("RAZORPAY_KEY_SECRET")),
-            "upi_enabled": True,
-            "upi_id": os.environ.get("PREFLIGHT_UPI_ID", "preflight@upi"),
-            "is_payment_admin": _is_payment_admin(user),
-            "upi_webhook_enabled": bool(os.environ.get("PREFLIGHT_UPI_WEBHOOK_SECRET", "").strip()),
             "plans": PLAN_LIMITS,
-            "scan_packs": list(SCAN_PACKS.values()),
         }
 
     @app.post("/api/auth/guest")
@@ -692,61 +659,68 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
             raise HTTPException(status_code=501, detail="GitHub OAuth is not configured.")
         if error:
             msg = error_description or error
-            return RedirectResponse(f"{frontend}/audit?{urlencode({'oauth_error': msg})}")
+            return RedirectResponse(f"{frontend}/auth/github?{urlencode({'oauth_error': msg})}")
         if not state or not _verify_oauth_state(client_secret, state):
-            raise HTTPException(status_code=400, detail="Invalid OAuth state.")
+            return RedirectResponse(
+                f"{frontend}/auth/github?{urlencode({'oauth_error': 'GitHub sign-in expired or was tampered with. Please try again.'})}"
+            )
         if not code:
-            return RedirectResponse(f"{frontend}/audit?{urlencode({'oauth_error': 'Missing GitHub authorization code.'})}")
+            return RedirectResponse(
+                f"{frontend}/auth/github?{urlencode({'oauth_error': 'Missing GitHub authorization code.'})}"
+            )
 
         callback_url = os.environ.get("GITHUB_REDIRECT_URI", "").strip() or str(request.url_for("github_oauth_callback"))
-        with httpx.Client(timeout=10.0) as client:
-            tok_resp = client.post(
-                "https://github.com/login/oauth/access_token",
-                headers={"Accept": "application/json"},
-                json={
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                    "code": code,
-                    "redirect_uri": callback_url,
-                },
-            )
-            tok_resp.raise_for_status()
-            tok_data = tok_resp.json()
-            access_token = tok_data.get("access_token", "")
-            if not access_token:
-                gh_err = tok_data.get("error_description") or tok_data.get("error") or "Failed to obtain GitHub access token."
-                return RedirectResponse(f"{frontend}/audit?{urlencode({'oauth_error': str(gh_err)})}")
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                tok_resp = client.post(
+                    "https://github.com/login/oauth/access_token",
+                    headers={"Accept": "application/json"},
+                    json={
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                        "code": code,
+                        "redirect_uri": callback_url,
+                    },
+                )
+                tok_resp.raise_for_status()
+                tok_data = tok_resp.json()
+                access_token = tok_data.get("access_token", "")
+                if not access_token:
+                    gh_err = tok_data.get("error_description") or tok_data.get("error") or "Failed to obtain GitHub access token."
+                    return RedirectResponse(f"{frontend}/auth/github?{urlencode({'oauth_error': str(gh_err)})}")
 
-            user_resp = client.get(
-                "https://api.github.com/user",
-                headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"},
-            )
-            user_resp.raise_for_status()
-            gh_user = user_resp.json()
+                user_resp = client.get(
+                    "https://api.github.com/user",
+                    headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"},
+                )
+                user_resp.raise_for_status()
+                gh_user = user_resp.json()
 
-        login = str(gh_user.get("login", ""))
-        email = str(gh_user.get("email") or "")
-        if not email:
-            try:
-                with httpx.Client(timeout=10.0) as client:
-                    emails_resp = client.get(
-                        "https://api.github.com/user/emails",
-                        headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"},
-                    )
-                    if emails_resp.status_code == 200:
-                        for item in emails_resp.json():
-                            if item.get("primary") and item.get("verified") and item.get("email"):
-                                email = str(item["email"])
-                                break
-            except httpx.HTTPError:
-                pass
+                login = str(gh_user.get("login", ""))
+                email = str(gh_user.get("email") or "")
+                if not email:
+                    try:
+                        emails_resp = client.get(
+                            "https://api.github.com/user/emails",
+                            headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"},
+                        )
+                        if emails_resp.status_code == 200:
+                            for item in emails_resp.json():
+                                if item.get("primary") and item.get("verified") and item.get("email"):
+                                    email = str(item["email"])
+                                    break
+                    except httpx.HTTPError:
+                        pass
+        except httpx.HTTPError:
+            return RedirectResponse(
+                f"{frontend}/auth/github?{urlencode({'oauth_error': 'Could not reach GitHub. Please try again.'})}"
+            )
         state_nonce = state.split(".")[1] if len(state.split(".")) == 3 else ""
         requested_scope = "repo read:user user:email" if state_nonce.startswith("rw-") else "read:user user:email"
         granted_scope = str(tok_data.get("scope") or requested_scope)
         user = auth_store.upsert_github_user(login, access_token, email=email, github_scope=granted_scope)
         session_token = auth_store.create_session(user.user_id)
-        frontend = os.environ.get("PREFLIGHT_FRONTEND_URL", "http://localhost:3000").rstrip("/")
-        resp = RedirectResponse(f"{frontend}/#token={session_token}")
+        resp = RedirectResponse(f"{frontend}/auth/github#token={session_token}")
         _set_session_cookie(resp, session_token, request)
         resp.headers["Referrer-Policy"] = "no-referrer"
         return resp
@@ -1214,190 +1188,6 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
         return {"deleted": True}
 
     # --- Billing & Plan Upgrade Endpoints ---
-    @app.get("/api/billing/packs")
-    def list_billing_packs() -> dict:
-        return {
-            "packs": list(SCAN_PACKS.values()),
-            "upi_id": os.environ.get("PREFLIGHT_UPI_ID", "preflight@upi"),
-            "payee_name": os.environ.get("PREFLIGHT_UPI_PAYEE", "Preflight Audit"),
-            "billing_mode": os.environ.get("PREFLIGHT_BILLING_MODE", "sandbox"),
-        }
-
-    @app.post("/api/billing/upi/create", response_model=UpiOrderResponse)
-    def billing_upi_create(
-        req: CreateUpiOrderRequest,
-        authorization: str | None = Header(default=None),
-        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-    ) -> UpiOrderResponse:
-        user = _current_user(authorization, session_cookie)
-        if not user:
-            raise HTTPException(status_code=401, detail="Continue as Guest or sign in first to buy scan credits.")
-        frontend_url = os.environ.get("PREFLIGHT_FRONTEND_URL", "http://localhost:3000")
-        try:
-            return create_upi_order(user, req.pack_id, auth_store, frontend_url=frontend_url)
-        except (ValueError, RuntimeError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except httpx.HTTPError as exc:
-            raise HTTPException(status_code=502, detail=f"UPI payment link request failed: {exc}") from exc
-
-    @app.post("/api/billing/upi/confirm")
-    def billing_upi_confirm(
-        req: ConfirmUpiOrderRequest,
-        request: Request,
-        background_tasks: BackgroundTasks,
-        authorization: str | None = Header(default=None),
-        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-    ) -> dict:
-        user = _current_user(authorization, session_cookie)
-        if not user:
-            raise HTTPException(status_code=401, detail="Continue as Guest or sign in first to confirm payment.")
-        try:
-            result = confirm_upi_payment(user, req.order_id, req.utr, auth_store)
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except (ValueError, RuntimeError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        if result.get("status") == "pending_review":
-            order = auth_store.get_upi_order(req.order_id)
-            if order is not None:
-                api_base = (os.environ.get("PREFLIGHT_API_URL", "").strip() or str(request.base_url)).rstrip("/")
-                payer_label = user.github_login or user.email or user.user_id
-                background_tasks.add_task(
-                    notify_owner_upi_pending,
-                    order,
-                    str(result.get("utr") or req.utr),
-                    payer_label,
-                    api_base,
-                    payment_signing_key,
-                )
-
-        fresh_user = _current_user(authorization, session_cookie) or user
-        return {
-            **result,
-            "user": fresh_user.model_dump(mode="json"),
-            "usage": auth_store.get_usage(fresh_user).model_dump(mode="json"),
-        }
-
-    @app.get("/api/billing/upi/email-action", response_class=HTMLResponse)
-    def billing_upi_email_action(
-        order_id: str,
-        action: str,
-        exp: int,
-        sig: str,
-    ) -> HTMLResponse:
-        def _render(title: str, subtitle: str, accent: str, status_code: int = 200) -> HTMLResponse:
-            body = (
-                "<!doctype html><html><head><meta charset='utf-8'><title>Preflight Payment Verification</title></head>"
-                "<body style='margin:0;background:#13111c;color:#f4f4f5;font-family:Inter,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;'>"
-                "<div style='max-width:460px;width:100%;background:#0f0d1a;border:1px solid rgba(255,255,255,0.12);border-radius:14px;padding:28px;'>"
-                f"<div style='font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:{accent};'>Preflight Direct UPI</div>"
-                f"<h1 style='margin:10px 0 8px;font-size:22px;color:#ffffff;'>{html.escape(title)}</h1>"
-                f"<p style='margin:0;font-size:14px;line-height:1.55;color:#a1a1aa;'>{html.escape(subtitle)}</p>"
-                "</div></body></html>"
-            )
-            return HTMLResponse(content=body, status_code=status_code)
-
-        if not verify_email_action_token(order_id, action, exp, sig, payment_signing_key):
-            return _render(
-                "Invalid or expired approval link",
-                "The cryptographic signature on this verification link is invalid or has expired.",
-                "#fb7185",
-                status_code=403,
-            )
-
-        try:
-            if action == "approve":
-                res = approve_upi_order(order_id, auth_store)
-                return _render(
-                    "Payment Approved",
-                    f"Order {order_id} is now marked paid (+{res['scans_added']} scans credited). The buyer's browser updates automatically.",
-                    "#10b981",
-                    status_code=200,
-                )
-            res = reject_upi_order(order_id, "Rejected by owner via email verification link.", auth_store)
-            return _render(
-                "Payment Rejected",
-                f"Order {order_id} was marked rejected ({res['reject_reason']}). No scan credits were added.",
-                "#fb7185",
-                status_code=200,
-            )
-        except ValueError as exc:
-            return _render("Action unavailable", str(exc), "#fbbf24", status_code=400)
-
-    @app.get("/api/billing/upi/orders/{order_id}")
-    def billing_upi_order_status(
-        order_id: str,
-        authorization: str | None = Header(default=None),
-        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-    ) -> dict:
-        user = _current_user(authorization, session_cookie)
-        if not user:
-            raise HTTPException(status_code=401, detail="Authentication required to check UPI order status.")
-        try:
-            res = get_upi_order_status(user, order_id, auth_store)
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {
-            **res,
-            "user": res["user"].model_dump(mode="json"),
-            "usage": res["usage"].model_dump(mode="json"),
-        }
-
-    @app.get("/api/billing/upi/admin/orders")
-    def billing_upi_admin_orders(
-        authorization: str | None = Header(default=None),
-        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-        x_admin_key: str = Header(default="", alias="X-Admin-Key"),
-    ) -> dict:
-        user = _current_user(authorization, session_cookie)
-        _require_payment_admin(user, x_admin_key)
-        orders = auth_store.list_upi_orders(("pending_review", "pending"), limit=50)
-        return {"orders": orders}
-
-    @app.post("/api/billing/upi/admin/approve")
-    def billing_upi_admin_approve(
-        req: AdminUpiActionRequest,
-        authorization: str | None = Header(default=None),
-        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-        x_admin_key: str = Header(default="", alias="X-Admin-Key"),
-    ) -> dict:
-        user = _current_user(authorization, session_cookie)
-        _require_payment_admin(user, x_admin_key)
-        try:
-            return approve_upi_order(req.order_id, auth_store)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post("/api/billing/upi/admin/reject")
-    def billing_upi_admin_reject(
-        req: AdminUpiActionRequest,
-        authorization: str | None = Header(default=None),
-        session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-        x_admin_key: str = Header(default="", alias="X-Admin-Key"),
-    ) -> dict:
-        user = _current_user(authorization, session_cookie)
-        _require_payment_admin(user, x_admin_key)
-        try:
-            return reject_upi_order(req.order_id, req.reason, auth_store)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post("/api/billing/webhook/upi-notify")
-    async def upi_notify_webhook(
-        request: Request,
-        preflight_signature: str = Header(default="", alias="X-Preflight-Signature"),
-    ) -> dict:
-        raw = await request.body()
-        try:
-            return process_upi_notify_webhook(raw, preflight_signature, auth_store)
-        except PermissionError as exc:
-            raise HTTPException(status_code=401, detail=str(exc)) from exc
-        except (ValueError, json.JSONDecodeError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     @app.post("/api/billing/checkout", response_model=CheckoutSessionResponse)
     def billing_checkout(
         req: CheckoutRequest,

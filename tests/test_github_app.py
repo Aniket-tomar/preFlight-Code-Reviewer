@@ -189,7 +189,7 @@ def test_github_oauth_callback_redirects_with_session_token(tmp_path: Path, monk
         cb_resp = client.get(f"/api/auth/github/callback?code=abc&state={state}", follow_redirects=False)
         assert cb_resp.status_code == 307
         redirect_to = cb_resp.headers["location"]
-        assert redirect_to.startswith("http://localhost:3000/#token=")
+        assert redirect_to.startswith("http://localhost:3000/auth/github#token=")
         token = redirect_to.split("#token=", 1)[1]
 
         me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})

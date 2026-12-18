@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import FadeContent from "@/components/FadeContent";
-import { createDemoScan, createScan, getApiBase, getGitHubRepos, uploadZipScan } from "@/lib/api";
+import { createDemoScan, createScan, getGitHubRepos, uploadZipScan } from "@/lib/api";
 import type { GitHubRepoItem, LlmConfigInput, LlmStatusResponse, ScanJob } from "@/lib/types";
 
 interface ScanFormProps {
@@ -24,7 +24,7 @@ interface ScanFormProps {
   githubConnected?: boolean;
   githubPrivateAccess?: boolean;
   githubOAuthEnabled?: boolean;
-  onOpenBilling?: () => void;
+  onConnectGitHub?: (privateRepos: boolean) => void;
   onOpenLogin?: () => void;
   onEnsureSession?: () => Promise<boolean>;
 }
@@ -38,7 +38,7 @@ export function ScanForm({
   githubConnected = false,
   githubPrivateAccess = false,
   githubOAuthEnabled = false,
-  onOpenBilling,
+  onConnectGitHub,
   onOpenLogin,
   onEnsureSession,
 }: ScanFormProps) {
@@ -114,7 +114,6 @@ export function ScanForm({
       const lower = msg.toLowerCase();
       if (lower.includes("limit") || lower.includes("quota")) {
         setQuotaBlocked(true);
-        onOpenBilling?.();
       } else if (lower.includes("authentication") || lower.includes("sign in")) {
         setQuotaBlocked(false);
         onOpenLogin?.();
@@ -181,7 +180,6 @@ export function ScanForm({
       const lower = msg.toLowerCase();
       if (lower.includes("limit") || lower.includes("quota")) {
         setQuotaBlocked(true);
-        onOpenBilling?.();
       } else if (lower.includes("authentication") || lower.includes("sign in")) {
         setQuotaBlocked(false);
         onOpenLogin?.();
@@ -352,16 +350,17 @@ export function ScanForm({
               </div>
             ) : (
               <div className="space-y-3">
-                {mode === "github" && !githubConnected && githubOAuthEnabled && (
+                {mode === "github" && !githubConnected && githubOAuthEnabled && onConnectGitHub && (
                   <div className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0a0a0c] px-4 py-2.5 text-xs text-zinc-400">
                     <span>Connect GitHub to select private or recent repositories</span>
-                    <a
-                      href={`${getApiBase()}/api/auth/github/login`}
+                    <button
+                      type="button"
+                      onClick={() => onConnectGitHub(false)}
                       className="inline-flex items-center gap-1.5 font-medium text-white transition-colors hover:text-zinc-300"
                     >
                       <GitBranch className="h-4 w-4" strokeWidth={1.5} />
                       <span>Connect GitHub</span>
-                    </a>
+                    </button>
                   </div>
                 )}
                 {mode === "github" && githubConnected && (
@@ -393,15 +392,16 @@ export function ScanForm({
                       </select>
                     </div>
                     {visibleGhError && <div className="text-xs text-amber-300">{visibleGhError}</div>}
-                    {!githubPrivateAccess && githubOAuthEnabled && (
+                    {!githubPrivateAccess && githubOAuthEnabled && onConnectGitHub && (
                       <div className="flex items-center justify-between text-[11px] text-zinc-500">
                         <span>Connected with read-only public scopes.</span>
-                        <a
-                          href={`${getApiBase()}/api/auth/github/login?private=true`}
+                        <button
+                          type="button"
+                          onClick={() => onConnectGitHub(true)}
                           className="font-medium text-zinc-300 underline underline-offset-4 hover:text-white"
                         >
                           Grant private repo access
-                        </a>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -438,15 +438,6 @@ export function ScanForm({
                     >
                       Upgrade to Pro
                     </Link>
-                    {onOpenBilling && (
-                      <button
-                        type="button"
-                        onClick={onOpenBilling}
-                        className="font-medium text-white underline underline-offset-4 hover:text-zinc-200"
-                      >
-                        Buy scan pack
-                      </button>
-                    )}
                   </div>
                 )}
               </div>

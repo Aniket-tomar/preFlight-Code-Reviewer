@@ -121,15 +121,7 @@ export interface ScanDetailResponse {
   report: ScanReport | null;
 }
 
-export interface VerifyTokenResponse {
-  host: string;
-  token: string;
-  dns_record: string;
-  well_known_url: string;
-}
-
 export type PlanName = "guest" | "free" | "pro";
-export type PackId = "pack_10" | "pack_50";
 
 export interface UserAccount {
   user_id: string;
@@ -158,70 +150,6 @@ export interface UsageInfo {
   export_enabled?: boolean;
 }
 
-export interface ScanPack {
-  pack_id: PackId;
-  scans: number;
-  amount_inr: number;
-  label: string;
-  note: string;
-}
-
-export interface UpiOrderResponse {
-  order_id: string;
-  pack_id: PackId;
-  label: string;
-  amount_inr: number;
-  scans_added: number;
-  upi_id: string;
-  payee_name: string;
-  upi_uri: string;
-  mode: "live" | "sandbox";
-  status: "pending" | "paid" | "pending_review" | "rejected" | "expired";
-  expires_at?: string;
-  razorpay_url: string;
-  message: string;
-}
-
-export interface UpiOrderStatusResponse {
-  order_id: string;
-  pack_id: PackId;
-  amount_inr: number;
-  scans_added: number;
-  expected_scans: number;
-  status: "pending" | "paid" | "pending_review" | "rejected" | "expired";
-  utr: string;
-  expires_at: string;
-  reject_reason: string;
-  user: UserAccount;
-  usage: UsageInfo;
-}
-
-export interface AdminUpiOrderItem {
-  order_id: string;
-  user_id: string;
-  pack_id: PackId;
-  amount_inr: number;
-  scans_added: number;
-  upi_id: string;
-  utr: string;
-  status: string;
-  created_at: string;
-  expires_at: string;
-  user_email: string;
-  github_login: string;
-  user_plan: string;
-}
-
-export interface UpiConfirmResponse {
-  status: "paid" | "pending_review" | string;
-  order_id: string;
-  utr: string;
-  scans_added: number;
-  message?: string;
-  user: UserAccount;
-  usage: UsageInfo;
-}
-
 export interface AuthMeResponse {
   user: UserAccount | null;
   usage: UsageInfo | null;
@@ -230,11 +158,6 @@ export interface AuthMeResponse {
   billing_mode?: string;
   stripe_enabled?: boolean;
   razorpay_enabled?: boolean;
-  upi_enabled?: boolean;
-  upi_id?: string;
-  is_payment_admin?: boolean;
-  upi_webhook_enabled?: boolean;
-  scan_packs?: ScanPack[];
 }
 
 export interface CheckoutSessionResponse {
@@ -284,43 +207,6 @@ export interface GitHubRepoItem {
   default_branch: string;
   language: string;
   updated_at: string;
-}
-
-export interface MonitorRule {
-  monitor_id: string;
-  user_id: string;
-  name: string;
-  target: string;
-  live_url: string;
-  interval_minutes: number;
-  alert_threshold: number;
-  webhook_url: string;
-  enabled: boolean;
-  last_run_at: string;
-  next_run_at: string;
-  last_job_id: string;
-  last_score: number | null;
-  last_verdict: string;
-  created_at: string;
-}
-
-export interface MonitorAlert {
-  alert_id: string;
-  monitor_id: string;
-  monitor_name: string;
-  job_id: string;
-  previous_score: number | null;
-  current_score: number;
-  score_delta: number | null;
-  verdict: string;
-  message: string;
-  delivered: boolean;
-  created_at: string;
-}
-
-export interface MonitorsListResponse {
-  monitors: MonitorRule[];
-  alerts: MonitorAlert[];
 }
 
 export interface ScanDiff {

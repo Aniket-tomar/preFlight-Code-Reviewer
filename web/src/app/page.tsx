@@ -9,7 +9,6 @@ import { BreakItShowcase } from "@/components/BreakItShowcase";
 import { FractureCube3D } from "@/components/FractureCube3D";
 import { MorphNav } from "@/components/MorphNav";
 import { PreflightLogo } from "@/components/PreflightLogo";
-import { consumeAuthTokenFromHash } from "@/lib/api";
 
 const CLI_SNIPPET = 'uvx preflight-audit scan . --context "Multi-tenant SaaS API"';
 
@@ -17,19 +16,6 @@ export default function LandingPage() {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
   const [fractured, setFractured] = useState(false);
-
-  // Consume #token=... from GitHub OAuth callback (or forward oauth_error) directly into /audit.
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (window.location.hash.includes("token=")) {
-      consumeAuthTokenFromHash();
-      router.replace("/audit");
-      return;
-    }
-    if (window.location.search.includes("oauth_error=")) {
-      router.replace(`/audit${window.location.search}`);
-    }
-  }, [router]);
 
   const handleCopyCli = useCallback(async () => {
     try {

@@ -121,6 +121,10 @@ docker compose up --build -d
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` / `GITHUB_WEBHOOK_SECRET` | No | Empty | GitHub OAuth & PR webhook secrets |
 | `PREFLIGHT_BILLING_MODE` / `STRIPE_*` / `RAZORPAY_*` / `PREFLIGHT_ADMIN_KEY` | No | `sandbox` | Billing & owner admin configuration |
 
+### GitHub OAuth Setup
+- Register a GitHub OAuth App with **Authorization callback URL** set to `https://<api-domain>/api/auth/github/callback`.
+- Set `PREFLIGHT_FRONTEND_URL` on `preflight-api` to your exact frontend origin (for example `https://preflight-audit-vert.vercel.app`) so the popup callback redirects to `<frontend>/auth/github` and returns the session token safely.
+
 ---
 
 ## Post-Deploy Verification

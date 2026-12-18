@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Menu, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { AuthBar } from "@/components/AuthBar";
-import { BillingModal } from "@/components/BillingModal";
 import { FlowingField } from "@/components/FlowingField";
 import { LoginModal } from "@/components/LoginModal";
 import { PreflightLogo } from "@/components/PreflightLogo";
@@ -20,8 +19,9 @@ import {
   getScanDetail,
   listScans,
   loginAsGuest,
+  openGitHubLogin,
 } from "@/lib/api";
-import type { AuthMeResponse, LlmConfigInput, LlmStatusResponse, ScanDetailResponse, ScanJob, UpiConfirmResponse, UsageInfo, UserAccount } from "@/lib/types";
+import type { AuthMeResponse, LlmConfigInput, LlmStatusResponse, ScanDetailResponse, ScanJob, UsageInfo, UserAccount } from "@/lib/types";
 
 function formatApiReachError(err: unknown): string {
   const detail = err instanceof Error ? err.message : "";
@@ -49,7 +49,6 @@ export function AuditWorkspace() {
   const [apiError, setApiError] = useState("");
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [oauthError, setOauthError] = useState("");
-  const [billingModalOpen, setBillingModalOpen] = useState(false);
 
   const refreshJobs = useCallback(async () => {
     try {
@@ -224,15 +223,6 @@ export function AuditWorkspace() {
     void refreshJobs();
   }
 
-  function handleBillingSuccess(confirmed: UpiConfirmResponse) {
-    setAuth((prev) =>
-      prev
-        ? { ...prev, user: confirmed.user, usage: confirmed.usage }
-        : prev
-    );
-    void refreshJobs();
-  }
-
   async function handleEnsureSession(): Promise<boolean> {
     if (auth?.user) return true;
     try {
@@ -289,7 +279,6 @@ export function AuditWorkspace() {
               auth={auth}
               onAuthChange={() => void refreshJobs()}
               onOpenLogin={() => setLoginModalOpen(true)}
-              onOpenBilling={() => setBillingModalOpen(true)}
             />
             <button
               type="button"
@@ -469,7 +458,11 @@ export function AuditWorkspace() {
             githubConnected={!!auth?.user?.has_github_token}
             githubPrivateAccess={!!auth?.user?.github_private_access}
             githubOAuthEnabled={!!auth?.github_oauth_enabled}
-            onOpenBilling={() => setBillingModalOpen(true)}
+            onConnectGitHub={(privateRepos) => {
+              void openGitHubLogin(privateRepos)
+                .then(refreshJobs)
+                .catch((err) => setApiError(err instanceof Error ? err.message : "GitHub sign-in failed"));
+            }}
             onOpenLogin={() => setLoginModalOpen(true)}
             onEnsureSession={handleEnsureSession}
           />
@@ -482,15 +475,6 @@ export function AuditWorkspace() {
         onAuthenticated={handleAuthenticated}
         githubOAuthEnabled={!!auth?.github_oauth_enabled}
         initialError={oauthError}
-      />
-
-      <BillingModal
-        open={billingModalOpen}
-        onClose={() => setBillingModalOpen(false)}
-        usage={auth?.usage ?? null}
-        packs={auth?.scan_packs}
-        onEnsureSession={handleEnsureSession}
-        onSuccess={handleBillingSuccess}
       />
     </div>
   );

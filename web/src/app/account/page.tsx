@@ -4,11 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ArrowUpRight, Check, CreditCard, GitBranch, Lock, ShieldCheck, Sparkles, Unlock } from "lucide-react";
 import { AuthBar } from "@/components/AuthBar";
-import { BillingModal } from "@/components/BillingModal";
 import { LoginModal } from "@/components/LoginModal";
 import { PreflightLogo } from "@/components/PreflightLogo";
-import { consumeAuthTokenFromHash, createCheckout, getApiBase, getAuthMe, loginAsGuest } from "@/lib/api";
-import type { AuthMeResponse, UpiConfirmResponse, UsageInfo, UserAccount } from "@/lib/types";
+import { consumeAuthTokenFromHash, createCheckout, getAuthMe, openGitHubLogin } from "@/lib/api";
+import type { AuthMeResponse, UsageInfo, UserAccount } from "@/lib/types";
 
 export default function AccountPage() {
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
@@ -17,7 +16,6 @@ export default function AccountPage() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [loginModalOpen, setLoginModalOpen] = useState(false);
-  const [billingModalOpen, setBillingModalOpen] = useState(false);
 
   const loadAccount = useCallback(async () => {
     try {
@@ -42,24 +40,8 @@ export default function AccountPage() {
     };
   }, [loadAccount]);
 
-  async function handleEnsureSession(): Promise<boolean> {
-    if (auth?.user) return true;
-    try {
-      const guest = await loginAsGuest();
-      setAuth((prev) => (prev ? { ...prev, user: guest.user, usage: guest.usage } : prev));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   function handleAuthenticated(payload: { user: UserAccount; usage: UsageInfo }) {
     setAuth((prev) => (prev ? { ...prev, user: payload.user, usage: payload.usage } : prev));
-    void loadAccount();
-  }
-
-  function handleBillingSuccess(confirmed: UpiConfirmResponse) {
-    setAuth((prev) => (prev ? { ...prev, user: confirmed.user, usage: confirmed.usage } : prev));
     void loadAccount();
   }
 
@@ -115,7 +97,6 @@ export default function AccountPage() {
             auth={auth}
             onAuthChange={() => void loadAccount()}
             onOpenLogin={() => setLoginModalOpen(true)}
-            onOpenBilling={() => setBillingModalOpen(true)}
           />
         </div>
       </header>
@@ -201,13 +182,19 @@ export default function AccountPage() {
                   </p>
 
                   {auth?.github_oauth_enabled && (!user.has_github_token || !user.github_private_access) && (
-                    <a
-                      href={`${getApiBase()}/api/auth/github/login${user.has_github_token ? "?private=true" : ""}`}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError("");
+                        void openGitHubLogin(user.has_github_token)
+                          .then(loadAccount)
+                          .catch((err) => setError(err instanceof Error ? err.message : "GitHub sign-in failed"));
+                      }}
                       className="inline-flex h-9 items-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-4 text-xs font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.1]"
                     >
                       <span>{user.has_github_token ? "Request private repo access" : "Connect GitHub (read-only)"}</span>
                       <ArrowUpRight className="h-3.5 w-3.5" />
-                    </a>
+                    </button>
                   )}
                 </div>
               </div>
@@ -356,13 +343,15 @@ export default function AccountPage() {
                     <span>{upgrading === "sandbox" ? "Upgrading..." : "Instant Sandbox Pro Upgrade"}</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setBillingModalOpen(true)}
-                  className="inline-flex h-10 items-center rounded-full border border-white/15 px-4 text-xs text-zinc-300 transition-colors hover:border-white/30 hover:text-white"
-                >
-                  Pay via Direct UPI (0% fee)
-                </button>
+                {!auth?.razorpay_enabled && !auth?.stripe_enabled && auth?.billing_mode !== "sandbox" && (
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex h-10 items-center rounded-full border border-white/15 px-4 text-xs text-zinc-500 opacity-70"
+                  >
+                    Pro upgrades are not available yet
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -374,15 +363,6 @@ export default function AccountPage() {
         onClose={() => setLoginModalOpen(false)}
         onAuthenticated={handleAuthenticated}
         githubOAuthEnabled={!!auth?.github_oauth_enabled}
-      />
-
-      <BillingModal
-        open={billingModalOpen}
-        onClose={() => setBillingModalOpen(false)}
-        usage={auth?.usage ?? null}
-        packs={auth?.scan_packs}
-        onEnsureSession={handleEnsureSession}
-        onSuccess={handleBillingSuccess}
       />
     </div>
   );

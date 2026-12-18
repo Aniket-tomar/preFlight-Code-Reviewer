@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, LogOut, QrCode, User } from "lucide-react";
+import { ArrowUpRight, LogOut, Sparkles, User } from "lucide-react";
 import { logoutUser } from "@/lib/api";
 import type { AuthMeResponse } from "@/lib/types";
 
@@ -9,14 +9,12 @@ interface AuthBarProps {
   auth: AuthMeResponse | null;
   onAuthChange: () => void;
   onOpenLogin: () => void;
-  onOpenBilling: () => void;
 }
 
 export function AuthBar({
   auth,
   onAuthChange,
   onOpenLogin,
-  onOpenBilling,
 }: AuthBarProps) {
   async function handleLogout() {
     await logoutUser();
@@ -25,6 +23,7 @@ export function AuthBar({
 
   if (auth?.user) {
     const isGuest = !!auth.user.is_guest || auth.user.plan === "guest";
+    const isPro = (auth.usage?.plan ?? auth.user.plan) === "pro";
     const label = auth.user.github_login
       ? `@${auth.user.github_login}`
       : isGuest
@@ -53,14 +52,15 @@ export function AuthBar({
           </span>
         )}
 
-        <button
-          type="button"
-          onClick={onOpenBilling}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-[#0a0a0c] px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
-        >
-          <QrCode className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.5} />
-          <span>Buy scans</span>
-        </button>
+        {!isPro && (
+          <Link
+            href="/account"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-[#0a0a0c] px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.5} />
+            <span>Go Pro</span>
+          </Link>
+        )}
 
         {isGuest && (
           <button
@@ -108,14 +108,6 @@ export function AuthBar({
 
   return (
     <div className="flex items-center gap-2.5">
-      <button
-        type="button"
-        onClick={onOpenBilling}
-        className="hidden h-8 items-center gap-1.5 rounded-full border border-white/10 px-3 text-xs font-medium text-zinc-400 transition-colors hover:border-white/25 hover:text-white sm:inline-flex"
-      >
-        <QrCode className="h-3.5 w-3.5" strokeWidth={1.5} />
-        <span>Pricing (UPI)</span>
-      </button>
       <button
         type="button"
         onClick={onOpenLogin}

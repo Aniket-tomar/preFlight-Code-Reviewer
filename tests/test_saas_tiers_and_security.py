@@ -68,6 +68,7 @@ def test_github_oauth_readonly_default_private_optin_jwt_and_fernet(tmp_path: Pa
         assert "httponly" in set_cookie
         assert "preflight_session=" in set_cookie
 
+        assert cb_ro.headers["location"].startswith("http://localhost:3000/auth/github#token=")
         jwt_token = cb_ro.headers["location"].split("#token=", 1)[1]
         assert len(jwt_token.split(".")) == 3
         claims = decode_session_jwt(jwt_token, _get_jwt_secret(data_dir))
@@ -93,6 +94,7 @@ def test_github_oauth_readonly_default_private_optin_jwt_and_fernet(tmp_path: Pa
             f"/api/auth/github/callback?code=xyz&state={rw_qs['state'][0]}",
             follow_redirects=False,
         )
+        assert cb_rw.headers["location"].startswith("http://localhost:3000/auth/github#token=")
         jwt_rw = cb_rw.headers["location"].split("#token=", 1)[1]
         me_rw = client.get("/api/auth/me", headers={"Authorization": f"Bearer {jwt_rw}"}).json()
         assert me_rw["user"]["github_private_access"] is True

@@ -4,15 +4,12 @@ import type {
   FindingExplanation,
   GitHubRepoItem,
   LlmStatusResponse,
-  MonitorRule,
-  MonitorsListResponse,
   QAAnswer,
   ScanDetailResponse,
   ScanDiff,
   ScanJob,
   UsageInfo,
   UserAccount,
-  VerifyTokenResponse,
 } from "./types";
 
 const DEFAULT_API_BASE = "http://127.0.0.1:8000";
@@ -71,6 +68,92 @@ export function getApiBase(): string {
   return (process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_BASE).replace(/\/+$/, "");
 }
 
+export const GITHUB_AUTH_CHANNEL = "preflight-github-auth";
+
+export function githubLoginUrl(privateRepos = false): string {
+  return `${getApiBase()}/api/auth/github/login${privateRepos ? "?private=true" : ""}`;
+}
+
+interface GitHubAuthPayload {
+  type: "preflight:github-auth";
+  token?: string;
+  error?: string;
+}
+
+/** Opens GitHub sign-in in a popup. Resolves when signed in, rejects with the GitHub error. */
+export function openGitHubLogin(privateRepos = false): Promise<void> {
+  const url = githubLoginUrl(privateRepos);
+  const width = 600;
+  const height = 720;
+  const left = Math.round(window.screenX + Math.max(0, window.outerWidth - width) / 2);
+  const top = Math.round(window.screenY + Math.max(0, window.outerHeight - height) / 2);
+  const popup = window.open(
+    url,
+    "preflight-github-login",
+    `popup=yes,width=${width},height=${height},left=${left},top=${top}`
+  );
+  if (!popup) {
+    window.location.href = url;
+    return new Promise<void>(() => {});
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel(GITHUB_AUTH_CHANNEL);
+      }
+    } catch {
+      channel = null;
+    }
+
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("message", onWindowMessage);
+      if (channel) {
+        channel.removeEventListener("message", onChannelMessage);
+        channel.close();
+      }
+    };
+
+    const handlePayload = (data: unknown) => {
+      if (settled || !data || typeof data !== "object") return;
+      const msg = data as GitHubAuthPayload;
+      if (msg.type !== "preflight:github-auth") return;
+      if (msg.token) {
+        settled = true;
+        setAuthToken(msg.token);
+        cleanup();
+        resolve();
+      } else if (msg.error) {
+        settled = true;
+        cleanup();
+        reject(new Error(msg.error));
+      }
+    };
+
+    const onWindowMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      handlePayload(event.data);
+    };
+
+    const onChannelMessage = (event: MessageEvent) => {
+      handlePayload(event.data);
+    };
+
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("GitHub sign-in timed out. Please try again."));
+    }, 5 * 60 * 1000);
+
+    window.addEventListener("message", onWindowMessage);
+    channel?.addEventListener("message", onChannelMessage);
+  });
+}
+
 function authHeaders(extra?: HeadersInit): HeadersInit {
   const base: Record<string, string> = {};
   const token = getAuthToken();
@@ -117,79 +200,6 @@ export async function loginAsGuest(): Promise<{ user: UserAccount; usage: UsageI
   });
   setAuthToken(res.token);
   return res;
-}
-
-export async function createUpiOrder(
-  packId: import("./types").PackId
-): Promise<import("./types").UpiOrderResponse> {
-  return requestJson<import("./types").UpiOrderResponse>("/api/billing/upi/create", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ pack_id: packId }),
-  });
-}
-
-export async function confirmUpiOrder(
-  orderId: string,
-  utr: string
-): Promise<import("./types").UpiConfirmResponse> {
-  return requestJson<import("./types").UpiConfirmResponse>("/api/billing/upi/confirm", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ order_id: orderId, utr }),
-  });
-}
-
-export async function getUpiOrderStatus(
-  orderId: string
-): Promise<import("./types").UpiOrderStatusResponse> {
-  return requestJson<import("./types").UpiOrderStatusResponse>(
-    `/api/billing/upi/orders/${encodeURIComponent(orderId)}`
-  );
-}
-
-export async function listAdminUpiOrders(
-  adminKey = ""
-): Promise<{ orders: import("./types").AdminUpiOrderItem[] }> {
-  return requestJson<{ orders: import("./types").AdminUpiOrderItem[] }>(
-    "/api/billing/upi/admin/orders",
-    adminKey ? { headers: { "X-Admin-Key": adminKey } } : undefined
-  );
-}
-
-export async function approveAdminUpiOrder(
-  orderId: string,
-  adminKey = ""
-): Promise<{ status: string; order_id: string; scans_added: number }> {
-  return requestJson<{ status: string; order_id: string; scans_added: number }>(
-    "/api/billing/upi/admin/approve",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(adminKey ? { "X-Admin-Key": adminKey } : {}),
-      },
-      body: JSON.stringify({ order_id: orderId }),
-    }
-  );
-}
-
-export async function rejectAdminUpiOrder(
-  orderId: string,
-  reason: string,
-  adminKey = ""
-): Promise<{ status: string; order_id: string; reject_reason: string }> {
-  return requestJson<{ status: string; order_id: string; reject_reason: string }>(
-    "/api/billing/upi/admin/reject",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(adminKey ? { "X-Admin-Key": adminKey } : {}),
-      },
-      body: JSON.stringify({ order_id: orderId, reason }),
-    }
-  );
 }
 
 export async function loginEmail(email: string, password: string): Promise<{ user: UserAccount; usage: UsageInfo; token: string }> {
@@ -316,14 +326,6 @@ export async function getCiWorkflow(failUnder = 75): Promise<{ filename: string;
   return requestJson<{ filename: string; yaml: string }>(`/api/ci-workflow?fail_under=${failUnder}`);
 }
 
-export async function generateVerifyToken(url: string): Promise<VerifyTokenResponse> {
-  return requestJson<VerifyTokenResponse>("/api/verify-token", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url }),
-  });
-}
-
 export async function deleteScan(jobId: string): Promise<void> {
   await requestJson<{ deleted: boolean }>(`/api/scans/${encodeURIComponent(jobId)}`, {
     method: "DELETE",
@@ -340,47 +342,6 @@ export async function createCheckout(provider: "stripe" | "razorpay" | "sandbox"
 
 export async function getGitHubRepos(limit = 30): Promise<GitHubRepoItem[]> {
   return requestJson<GitHubRepoItem[]>(`/api/github/repos?limit=${limit}`);
-}
-
-export async function listMonitors(): Promise<MonitorsListResponse> {
-  return requestJson<MonitorsListResponse>("/api/monitors");
-}
-
-export async function createMonitor(payload: {
-  target: string;
-  name?: string;
-  live_url?: string;
-  interval_minutes: number;
-  alert_threshold: number;
-  webhook_url?: string;
-}): Promise<MonitorRule> {
-  return requestJson<MonitorRule>("/api/monitors", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function runMonitorNow(monitorId: string): Promise<{ monitor: MonitorRule; job: ScanJob }> {
-  return requestJson<{ monitor: MonitorRule; job: ScanJob }>(
-    `/api/monitors/${encodeURIComponent(monitorId)}/run`,
-    { method: "POST" },
-    60000
-  );
-}
-
-export async function toggleMonitor(monitorId: string, enabled: boolean): Promise<MonitorRule> {
-  return requestJson<MonitorRule>(`/api/monitors/${encodeURIComponent(monitorId)}/toggle`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled }),
-  });
-}
-
-export async function deleteMonitor(monitorId: string): Promise<void> {
-  await requestJson<{ deleted: boolean }>(`/api/monitors/${encodeURIComponent(monitorId)}`, {
-    method: "DELETE",
-  });
 }
 
 export function artifactUrl(

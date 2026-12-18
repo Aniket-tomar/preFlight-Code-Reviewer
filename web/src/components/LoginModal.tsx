@@ -62,7 +62,7 @@ export function LoginModal({
   function handleGithubSetupFallback() {
     setError("");
     setOauthNotice(
-      "GitHub OAuth is not configured on this server yet (set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in .env). Continue as Guest or sign in with email below."
+      "GitHub sign-in is not enabled on this deployment yet. Continue as Guest or sign in with email below."
     );
     setShowEmail(true);
   }
@@ -155,7 +155,7 @@ export function LoginModal({
           </div>
 
           <div className="mt-6 space-y-3">
-            {/* Option 1: Login using GitHub */}
+            {/* Primary option: GitHub OAuth when configured, otherwise Guest access */}
             {githubOAuthEnabled ? (
               <a
                 href={`${getApiBase()}/api/auth/github/login`}
@@ -166,37 +166,81 @@ export function LoginModal({
             ) : (
               <button
                 type="button"
-                onClick={handleGithubSetupFallback}
-                className={githubButtonClass}
+                onClick={handleContinueGuest}
+                disabled={guestLoading}
+                className="group flex w-full items-center justify-between rounded-lg bg-white px-4 py-3.5 text-left text-black transition-colors hover:bg-zinc-200 disabled:opacity-50"
               >
-                {githubRowContent}
+                <div className="flex items-center gap-3">
+                  {guestLoading ? (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-zinc-700" strokeWidth={1.5} />
+                  ) : (
+                    <UserCheck className="h-4 w-4 shrink-0 text-zinc-700" strokeWidth={1.5} />
+                  )}
+                  <div>
+                    <div className="text-sm font-medium">Continue as Guest</div>
+                    <div className="text-xs text-zinc-600">
+                      Instant workspace without an account
+                    </div>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded border border-black/15 bg-black/5 px-2 py-0.5 font-mono text-xs text-zinc-700 tabular-nums">
+                  3 scans
+                </span>
               </button>
             )}
 
-            {/* Option 2: Continue as Guest */}
-            <button
-              type="button"
-              onClick={handleContinueGuest}
-              disabled={guestLoading}
-              className="group flex w-full items-center justify-between rounded-lg border border-white/15 bg-[#141417] px-4 py-3.5 text-left transition-colors hover:border-white/30 hover:bg-[#18181c] disabled:opacity-50"
-            >
-              <div className="flex items-center gap-3">
-                {guestLoading ? (
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-zinc-300" strokeWidth={1.5} />
-                ) : (
-                  <UserCheck className="h-4 w-4 shrink-0 text-zinc-300" strokeWidth={1.5} />
-                )}
-                <div>
-                  <div className="text-sm font-medium text-white">Continue as Guest</div>
-                  <div className="text-xs text-zinc-400">
-                    Instant workspace without an account
+            {/* Secondary option: Continue as Guest (when GitHub enabled) or disabled GitHub fallback */}
+            {githubOAuthEnabled ? (
+              <button
+                type="button"
+                onClick={handleContinueGuest}
+                disabled={guestLoading}
+                className="group flex w-full items-center justify-between rounded-lg border border-white/15 bg-[#141417] px-4 py-3.5 text-left transition-colors hover:border-white/30 hover:bg-[#18181c] disabled:opacity-50"
+              >
+                <div className="flex items-center gap-3">
+                  {guestLoading ? (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-zinc-300" strokeWidth={1.5} />
+                  ) : (
+                    <UserCheck className="h-4 w-4 shrink-0 text-zinc-300" strokeWidth={1.5} />
+                  )}
+                  <div>
+                    <div className="text-sm font-medium text-white">Continue as Guest</div>
+                    <div className="text-xs text-zinc-400">
+                      Instant workspace without an account
+                    </div>
                   </div>
                 </div>
-              </div>
-              <span className="shrink-0 rounded border border-white/10 bg-black px-2 py-0.5 font-mono text-xs text-zinc-300 tabular-nums">
-                3 scans
-              </span>
-            </button>
+                <span className="shrink-0 rounded border border-white/10 bg-black px-2 py-0.5 font-mono text-xs text-zinc-300 tabular-nums">
+                  3 scans
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleGithubSetupFallback}
+                className="group flex w-full items-center justify-between rounded-lg border border-white/10 bg-[#141417]/70 px-4 py-3.5 text-left text-zinc-300 transition-colors hover:border-white/20 hover:bg-[#18181c]"
+              >
+                <div className="flex items-center gap-3">
+                  <svg
+                    className="h-4 w-4 shrink-0 text-zinc-400"
+                    viewBox="0 0 16 16"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+                  </svg>
+                  <div>
+                    <div className="text-sm font-medium text-zinc-200">Login with GitHub</div>
+                    <div className="text-xs text-zinc-500">
+                      Not enabled on this server yet
+                    </div>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded border border-white/10 bg-black px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+                  Unavailable
+                </span>
+              </button>
+            )}
           </div>
 
           {oauthNotice && (

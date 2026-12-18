@@ -10,8 +10,28 @@ import { LoginModal } from "@/components/LoginModal";
 import { PreflightLogo } from "@/components/PreflightLogo";
 import { ReportView } from "@/components/ReportView";
 import { ScanForm } from "@/components/ScanForm";
-import { consumeAuthTokenFromHash, createDemoScan, deleteScan, getAuthMe, getLlmStatus, getScanDetail, listScans, loginAsGuest } from "@/lib/api";
+import {
+  consumeAuthTokenFromHash,
+  createDemoScan,
+  deleteScan,
+  getApiBase,
+  getAuthMe,
+  getLlmStatus,
+  getScanDetail,
+  listScans,
+  loginAsGuest,
+} from "@/lib/api";
 import type { AuthMeResponse, LlmConfigInput, LlmStatusResponse, ScanDetailResponse, ScanJob, UpiConfirmResponse, UsageInfo, UserAccount } from "@/lib/types";
+
+function formatApiReachError(err: unknown): string {
+  const detail = err instanceof Error ? err.message : "";
+  const apiBase = getApiBase();
+  const isLocal = apiBase.includes("127.0.0.1") || apiBase.includes("localhost");
+  if (!detail) return "Cannot reach Preflight API";
+  return isLocal
+    ? `Cannot reach Preflight API (${detail}). Start it with: uv run preflight serve`
+    : `Cannot reach Preflight API (${detail}). Please check your connection or try refreshing.`;
+}
 
 export function AuditWorkspace() {
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
@@ -33,17 +53,24 @@ export function AuditWorkspace() {
 
   const refreshJobs = useCallback(async () => {
     try {
-      const [me, items, llm] = await Promise.all([getAuthMe(), listScans(), getLlmStatus().catch(() => null)]);
+      const [me, llm] = await Promise.all([getAuthMe(), getLlmStatus().catch(() => null)]);
       setAuth(me);
-      setJobs(items);
       if (llm) setLlmStatus(llm);
+      if (me.user || !me.auth_required) {
+        const items = await listScans();
+        setJobs(items);
+      } else {
+        setJobs([]);
+      }
       setApiError("");
     } catch (err) {
-      setApiError(
-        err instanceof Error
-          ? `Cannot reach Preflight API (${err.message}). Start it with: uv run preflight serve`
-          : "Cannot reach Preflight API"
-      );
+      if (err instanceof Error && /authentication required/i.test(err.message)) {
+        setJobs([]);
+        setApiError("");
+        setLoginModalOpen(true);
+        return;
+      }
+      setApiError(formatApiReachError(err));
     }
   }, []);
 
@@ -75,12 +102,18 @@ export function AuditWorkspace() {
         setLoginModalOpen(true);
       }
       try {
-        const [me, items, llm] = await Promise.all([getAuthMe(), listScans(), getLlmStatus().catch(() => null)]);
+        const [me, llm] = await Promise.all([getAuthMe(), getLlmStatus().catch(() => null)]);
         if (cancelled) return;
         let currentMe = me;
         setAuth(me);
-        setJobs(items);
         if (llm) setLlmStatus(llm);
+        if (me.user || !me.auth_required) {
+          const items = await listScans();
+          if (cancelled) return;
+          setJobs(items);
+        } else {
+          setJobs([]);
+        }
         setApiError("");
 
         if (requestedDemo) {
@@ -102,11 +135,13 @@ export function AuditWorkspace() {
         }
       } catch (err) {
         if (cancelled) return;
-        setApiError(
-          err instanceof Error
-            ? `Cannot reach Preflight API (${err.message}). Start it with: uv run preflight serve`
-            : "Cannot reach Preflight API"
-        );
+        if (err instanceof Error && /authentication required/i.test(err.message)) {
+          setJobs([]);
+          setApiError("");
+          setLoginModalOpen(true);
+          return;
+        }
+        setApiError(formatApiReachError(err));
       }
     }
     void init();
@@ -175,6 +210,7 @@ export function AuditWorkspace() {
   }
 
   function handleAuthenticated(payload: { user: UserAccount; usage: UsageInfo }) {
+    setApiError("");
     setAuth((prev) =>
       prev
         ? { ...prev, user: payload.user, usage: payload.usage }

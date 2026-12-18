@@ -284,9 +284,10 @@ def worker(
     data_dir: Path = typer.Option(Path(".preflight-data"), "--data-dir", envvar="PREFLIGHT_DATA_DIR"),
 ) -> None:
     """Start a standalone Redis scan queue worker process."""
+    from preflight.observability import redact_sensitive_text
     from preflight.queue import run_worker_loop
 
-    console.print(f"[green]Starting Preflight Redis worker ({redis_url})[/green]")
+    console.print(f"[green]Starting Preflight Redis worker ({redact_sensitive_text(redis_url)})[/green]")
     run_worker_loop(data_dir=data_dir.resolve(), redis_url=redis_url)
 
 

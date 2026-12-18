@@ -28,9 +28,16 @@ from preflight.observability import (
     JsonLogFormatter,
     capture_exception,
     clear_sentry_hooks,
+    redact_sensitive_text,
     register_sentry_hook,
 )
-from preflight.queue import QueuedJobPayload, RedisQueueDispatcher, execute_scan_payload, run_worker_once
+from preflight.queue import (
+    QueuedJobPayload,
+    RedisQueueDispatcher,
+    execute_scan_payload,
+    run_worker_loop,
+    run_worker_once,
+)
 from preflight.retention import purge_expired_reports
 from preflight.sandbox import (
     SandboxNetworkError,
@@ -468,3 +475,42 @@ def test_redis_upload_staging_and_db_artifact_fallback(tmp_path: Path) -> None:
         pdf = client.get("/api/scans/job-sep1/files/REPORT.pdf")
         assert pdf.status_code == 200
         assert pdf.content.startswith(b"%PDF-")
+
+
+def test_redact_url_credentials() -> None:
+    masked = redact_sensitive_text("redis://default:topsecret123@redis.railway.internal:6379/0")
+    assert "topsecret123" not in masked
+    assert masked == "redis://default:***REDACTED***@redis.railway.internal:6379/0"
+
+
+def test_worker_loop_recovers_from_transient_redis_timeout(tmp_path: Path) -> None:
+    class _FlakyPool:
+        def __init__(self) -> None:
+            self.disconnect_calls = 0
+
+        def disconnect(self) -> None:
+            self.disconnect_calls += 1
+
+    class _FlakyRedis:
+        def __init__(self) -> None:
+            self.connection_pool = _FlakyPool()
+            self.calls = 0
+
+        def blpop(self, key: str, timeout: int = 1):  # noqa: ARG002
+            self.calls += 1
+            if self.calls == 1:
+                raise TimeoutError("Timeout reading from redis.railway.internal:6379")
+            return None
+
+    fake = _FlakyRedis()
+    run_worker_loop(
+        data_dir=tmp_path,
+        redis_url="redis://default:secretpass@redis.railway.internal:6379",
+        poll_timeout_s=1,
+        retry_delay_s=0.0,
+        max_iterations=2,
+        redis_client=fake,
+    )
+    assert fake.calls == 2
+    assert fake.connection_pool.disconnect_calls == 1
+

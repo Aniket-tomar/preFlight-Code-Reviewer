@@ -26,6 +26,7 @@ _SENSITIVE_KEY_WORDS = (
 _SECRET_VALUE_RE = re.compile(
     r"(?:sk-(?:or-v1-|proj-)?[A-Za-z0-9_-]{12,}|gh[opusr]_[A-Za-z0-9_]{12,}|AIza[0-9A-Za-z_-]{16,}|Bearer\s+[A-Za-z0-9._-]{12,})"
 )
+_URL_CREDENTIAL_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s]+:)[^@\s]+(@)")
 
 _LOG_FIELDS = (
     "job_id",
@@ -51,10 +52,11 @@ _PROCESS_START_TIME = time.monotonic()
 
 
 def redact_sensitive_text(value: str) -> str:
-    """Mask inline credential patterns before writing to logs or error telemetry."""
+    """Mask inline credential patterns and URL passwords before writing to logs or telemetry."""
     if not value:
         return value
-    return _SECRET_VALUE_RE.sub("***REDACTED***", value)
+    masked = _URL_CREDENTIAL_RE.sub(r"\1***REDACTED***\2", value)
+    return _SECRET_VALUE_RE.sub("***REDACTED***", masked)
 
 
 def redact_mapping(data: dict[str, Any]) -> dict[str, Any]:

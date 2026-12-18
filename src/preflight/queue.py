@@ -15,7 +15,14 @@ from pydantic import BaseModel
 
 from preflight.job_store import JobStore
 from preflight.models import ScanConfig
-from preflight.observability import METRICS, capture_exception, configure_logging, get_logger, init_sentry
+from preflight.observability import (
+    METRICS,
+    capture_exception,
+    configure_logging,
+    get_logger,
+    init_sentry,
+    redact_sensitive_text,
+)
 from preflight.sandbox import (
     SandboxScanRequest,
     ScanTimeoutError,
@@ -234,13 +241,25 @@ class RedisQueueDispatcher:
             self._redis.set(upload_key, encoded)  # type: ignore[attr-defined]
 
 
+def _build_redis_client(redis_url: str, *, socket_timeout_s: float = 20.0) -> object:
+    """Create a Redis client configured with keepalive and BLPOP-safe timeouts."""
+    import redis
+
+    return redis.Redis.from_url(
+        redis_url,
+        decode_responses=True,
+        socket_connect_timeout=5,
+        socket_timeout=socket_timeout_s,
+        socket_keepalive=True,
+        health_check_interval=30,
+        retry_on_timeout=True,
+    )
+
+
 def build_dispatcher(store: JobStore, redis_url: str | None = None) -> ScanDispatcher:
     url = (redis_url if redis_url is not None else os.environ.get("PREFLIGHT_REDIS_URL", "")).strip()
     if url:
-        import redis
-
-        client = redis.Redis.from_url(url, decode_responses=True, socket_connect_timeout=3)
-        return RedisQueueDispatcher(client)
+        return RedisQueueDispatcher(_build_redis_client(url, socket_timeout_s=10.0))
     return LocalThreadDispatcher(store)
 
 
@@ -255,15 +274,22 @@ def run_worker_once(store: JobStore, redis_client: object, timeout_s: int = 1, q
     return True
 
 
-def run_worker_loop(data_dir: Path, redis_url: str) -> None:  # pragma: no cover - blocking CLI loop
-    import redis
-
+def run_worker_loop(
+    data_dir: Path,
+    redis_url: str,
+    *,
+    poll_timeout_s: int = 5,
+    retry_delay_s: float = 2.0,
+    max_iterations: int | None = None,
+    redis_client: object | None = None,
+) -> None:
+    """Run the Redis worker loop, recovering from transient Redis socket/timeout errors."""
     from preflight.retention import purge_expired_reports
 
     configure_logging()
     init_sentry()
     store = JobStore(data_dir / "jobs.db")
-    client = redis.Redis.from_url(redis_url, decode_responses=True)
+    client = redis_client or _build_redis_client(redis_url, socket_timeout_s=max(20.0, float(poll_timeout_s) + 15.0))
 
     try:
         retention_interval = max(60, int(os.environ.get("PREFLIGHT_RETENTION_INTERVAL_SECONDS", "3600")))
@@ -271,7 +297,9 @@ def run_worker_loop(data_dir: Path, redis_url: str) -> None:  # pragma: no cover
         retention_interval = 3600
 
     last_retention = 0.0
-    while True:
+    iterations = 0
+    while max_iterations is None or iterations < max_iterations:
+        iterations += 1
         now = time.monotonic()
         if now - last_retention >= retention_interval:
             try:
@@ -280,4 +308,16 @@ def run_worker_loop(data_dir: Path, redis_url: str) -> None:  # pragma: no cover
                 capture_exception(exc, {"component": "retention"})
                 logger.warning("Retention sweep failed: %s", exc)
             last_retention = now
-        run_worker_once(store, client, timeout_s=5)
+        try:
+            run_worker_once(store, client, timeout_s=poll_timeout_s)
+        except Exception as exc:
+            capture_exception(exc, {"component": "worker", "redis": redact_sensitive_text(redis_url)})
+            logger.warning("Worker poll failed (%s: %s); retrying", type(exc).__name__, redact_sensitive_text(str(exc)))
+            pool = getattr(client, "connection_pool", None)
+            if pool is not None and hasattr(pool, "disconnect"):
+                try:
+                    pool.disconnect()
+                except Exception:
+                    pass
+            if retry_delay_s > 0:
+                time.sleep(retry_delay_s)

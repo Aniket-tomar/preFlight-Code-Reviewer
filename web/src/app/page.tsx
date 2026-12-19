@@ -17,6 +17,17 @@ export default function LandingPage() {
   const [copied, setCopied] = useState(false);
   const [fractured, setFractured] = useState(false);
 
+  // Forward legacy /#token= or /?oauth_error= OAuth callbacks into the popup handoff page.
+  useEffect(() => {
+    if (window.location.hash.includes("token=")) {
+      window.location.replace(`/auth/github${window.location.hash}`);
+      return;
+    }
+    if (window.location.search.includes("oauth_error=")) {
+      window.location.replace(`/auth/github${window.location.search}`);
+    }
+  }, []);
+
   const handleCopyCli = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(CLI_SNIPPET);

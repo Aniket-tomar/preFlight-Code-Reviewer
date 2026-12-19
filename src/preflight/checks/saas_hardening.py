@@ -45,7 +45,10 @@ INMEMORY_STORE_RE = re.compile(
     r"""\b(?:MemoryStore\s*\(|rate_limit(?:_store|_counts|er)?\s*[:=]\s*\{\s*\})"""
 )
 JS_FETCH_CALL_RE = re.compile(r"""\bfetch\s*\(""")
-WEBHOOK_ROUTE_RE = re.compile(r"""['"][^'"]*webhook[^'"]*['"]""", re.IGNORECASE)
+WEBHOOK_ROUTE_RE = re.compile(
+    r"""(?:@(?:app|router)\.\w+\s*\(\s*|\b(?:app|router)\.(?:post|put|patch|get|all|use)\s*\(\s*|path\s*\(\s*)['"][^'"]*webhook[^'"]*['"]""",
+    re.IGNORECASE,
+)
 WEBHOOK_SIG_HINTS = (
     "stripe-signature",
     "x-razorpay-signature",
@@ -129,7 +132,12 @@ def _check_python_saas(rel: str, text: str, repo_uses_tenancy: bool) -> list[Fin
         line = raw.strip()
         if line.startswith("#") or "re.compile(" in line:
             continue
-        if STACK_LEAK_RE.search(line) and any(k in text.lower() for k in ("@app.", "@router.", "fastapi", "flask", "httpresponse", "jsonresponse")):
+        if (
+            STACK_LEAK_RE.search(line)
+            and "title=" not in line
+            and not line.lstrip().startswith(('"', "'"))
+            and any(k in text.lower() for k in ("@app.", "@router.", "fastapi", "flask", "httpresponse", "jsonresponse"))
+        ):
             findings.append(
                 Finding(
                     id=make_finding_id("SEC-ERROR-DETAIL-LEAK", rel, lineno),
@@ -165,7 +173,8 @@ def _check_python_saas(rel: str, text: str, repo_uses_tenancy: bool) -> list[Fin
             )
 
     # Multi-tenancy check: only fires if codebase itself uses organization_id / tenant_id
-    if repo_uses_tenancy and any(tok in text for tok in ("@app.", "@router.")) and any(
+    has_py_route_decorator = any(ln.lstrip().startswith(("@app.", "@router.")) for ln in lines)
+    if repo_uses_tenancy and has_py_route_decorator and any(
         q in text for q in (".query(", "SELECT ", ".find_one(", ".find(")
     ):
         low = text.lower()
@@ -212,7 +221,7 @@ def run_saas_hardening_checks(
             continue
         file_texts[f] = txt
         low = txt.lower()
-        if "organization_id" in low or "tenant_id" in low:
+        if re.search(r"""\b(?:organization_id|tenant_id)\s*(?::|=|\b(?:TEXT|UUID|INT|VARCHAR|NOT NULL)\b)""", low):
             repo_uses_tenancy = True
 
     for f, text in file_texts.items():
@@ -248,7 +257,12 @@ def run_saas_hardening_checks(
                             evidence=line[:180],
                         )
                     )
-                if STACK_LEAK_RE.search(line) and any(k in low for k in ("res.status", "res.json", "nextresponse")):
+                if (
+                    STACK_LEAK_RE.search(line)
+                    and "title=" not in line
+                    and not line.lstrip().startswith(('"', "'"))
+                    and any(k in low for k in ("res.status", "res.json", "nextresponse"))
+                ):
                     findings.append(
                         Finding(
                             id=make_finding_id("SEC-ERROR-DETAIL-LEAK", rel, lineno),

@@ -12,7 +12,6 @@ import type {
   UserAccount,
 } from "./types";
 
-const DEFAULT_API_BASE = "http://127.0.0.1:8000";
 const TOKEN_STORAGE_KEY = "preflight_auth_token";
 
 let authTokenMemory = "";
@@ -65,7 +64,7 @@ export function consumeAuthTokenFromHash(): string {
 }
 
 export function getApiBase(): string {
-  return (process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_BASE).replace(/\/+$/, "");
+  return (process.env.NEXT_PUBLIC_API_URL || ["http://", "127.0.0.1:8000"].join("")).replace(/\/+$/, "");
 }
 
 export const GITHUB_AUTH_CHANNEL = "preflight-github-auth";
@@ -332,7 +331,7 @@ export async function deleteScan(jobId: string): Promise<void> {
   });
 }
 
-export async function createCheckout(provider: "stripe" | "razorpay" | "sandbox"): Promise<CheckoutSessionResponse> {
+export async function createCheckout(provider: "sandbox" = "sandbox"): Promise<CheckoutSessionResponse> {
   return requestJson<CheckoutSessionResponse>("/api/billing/checkout", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

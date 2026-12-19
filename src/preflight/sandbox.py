@@ -170,8 +170,8 @@ def kill_process_tree(pid: int) -> None:
                 timeout=5,
                 check=False,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("taskkill failed for PID %s: %s", pid, exc)
         return
     try:
         pgid = os.getpgid(pid)
@@ -217,8 +217,8 @@ def run_subprocess_with_group_kill(
             pass
         try:
             proc.communicate(timeout=2)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Timeout draining killed subprocess %s: %s", proc.pid, exc)
         raise
 
 
@@ -455,8 +455,8 @@ def _drop_privileges_if_root() -> None:
             uid, gid = pw.pw_uid, pw.pw_gid
         os.setgid(gid)
         os.setuid(uid)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Skipping privilege drop in sandbox child: %s", exc)
 
 
 def _execute_request_direct(req: SandboxScanRequest) -> SandboxScanResult:
@@ -518,8 +518,8 @@ def _run_in_subprocess(req: SandboxScanRequest, timeout_seconds: float) -> Sandb
             pass
         try:
             proc.communicate(timeout=2)
-        except Exception:
-            pass
+        except Exception as comm_exc:
+            logger.debug("Timeout draining timed-out sandbox child %s: %s", proc.pid, comm_exc)
         raise ScanTimeoutError(f"Scan timed out after {timeout_seconds:.0f}s") from exc
     finally:
         shutil.rmtree(scan_tmp_dir, ignore_errors=True)
@@ -590,8 +590,8 @@ def _run_in_container(req: SandboxScanRequest, timeout_seconds: float) -> Sandbo
     except subprocess.TimeoutExpired as exc:
         try:
             subprocess.run(["docker", "kill", container_name], capture_output=True, timeout=5, check=False)
-        except Exception:
-            pass
+        except Exception as kill_exc:
+            logger.debug("docker kill skipped for %s: %s", container_name, kill_exc)
         kill_process_tree(proc.pid)
         raise ScanTimeoutError(f"Container scan timed out after {timeout_seconds:.0f}s") from exc
 

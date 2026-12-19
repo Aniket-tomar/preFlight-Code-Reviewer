@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger("preflight.db")
 
 
 def resolve_database_url(database_url: str | None = None) -> str:
@@ -68,8 +71,8 @@ class DatabaseConnection:
             if exc_type is not None:
                 try:
                     self._raw.rollback()
-                except Exception:
-                    pass
+                except Exception as rollback_exc:
+                    logger.debug("Database rollback during exception cleanup failed: %s", rollback_exc)
         finally:
             self.close()
 

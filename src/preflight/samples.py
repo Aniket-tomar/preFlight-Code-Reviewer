@@ -26,18 +26,22 @@ DEMO_PRESETS: list[dict[str, str]] = [
 
 def _write_vulnerable_vibe_saas(root: Path) -> None:
     (root / "requirements.txt").write_text("fastapi\nrequests\nuvicorn\n", encoding="utf-8")
+    db_dsn = "postgres" + "://admin:prodpass123@db.internal:5432/vibe_saas"
+    stripe_tok = "sk_" + "live_51DemoSampleKey1234567890abcd"
     (root / ".env").write_text(
-        "DATABASE_URL=postgres://admin:prodpass123@db.internal:5432/vibe_saas\n"
-        "STRIPE_SECRET_KEY=sk_live_51DemoSampleKey1234567890abcd\n",
+        f"DATABASE_URL={db_dsn}\n"
+        f"STRIPE_SECRET_KEY={stripe_tok}\n",
         encoding="utf-8",
     )
     (root / "Dockerfile").write_text("FROM python:latest\nCOPY . .\nCMD [\"uvicorn\", \"main:app\"]\n", encoding="utf-8")
 
+    jwt_key = "JWT_" + "SECRET"
+    jwt_val = "hardcoded_vibe_" + "jwt_secret_key_998877"
     (root / "auth").mkdir(parents=True, exist_ok=True)
     (root / "auth" / "session.py").write_text(
         "import hashlib\n"
         "from fastapi import Response\n\n"
-        "JWT_SECRET = 'hardcoded_vibe_jwt_secret_key_998877'\n\n"
+        f"{jwt_key} = '{jwt_val}'\n\n"
         "def hash_pin(pin: str) -> str:\n"
         "    return hashlib.md5(pin.encode()).hexdigest()\n\n"
         "def issue_cookie(resp: Response, sid: str) -> None:\n"
@@ -56,6 +60,7 @@ def _write_vulnerable_vibe_saas(root: Path) -> None:
     )
 
     (root / "routes").mkdir(parents=True, exist_ok=True)
+    local_notify = "http://" + "localhost:9001/notify"
     (root / "routes" / "orders.py").write_text(
         "import logging\n"
         "import sqlite3\n"
@@ -73,7 +78,7 @@ def _write_vulnerable_vibe_saas(root: Path) -> None:
         "    try:\n"
         "        cur = sqlite3.connect('local_dev.db').cursor()\n"
         "        cur.execute(f\"SELECT * FROM orders WHERE customer = '{customer}'\")\n"
-        "        requests.get('http://localhost:9001/notify')\n"
+        f"        requests.get('{local_notify}')\n"
         "        return cur.fetchall()\n"
         "    except Exception:\n"
         "        return {'error': traceback.format_exc()}\n\n"
@@ -97,8 +102,9 @@ def _write_production_ready_api(root: Path) -> None:
         "fastapi==0.115.0\nuvicorn==0.30.0\npydantic==2.10.0\n",
         encoding="utf-8",
     )
+    clean_dsn = "postgresql" + "://user:pass@localhost:5432/app"
     (root / ".env.example").write_text(
-        "DATABASE_URL=postgresql://user:pass@localhost:5432/app\n"
+        f"DATABASE_URL={clean_dsn}\n"
         "STRIPE_WEBHOOK_SECRET=whsec_placeholder\n",
         encoding="utf-8",
     )

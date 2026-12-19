@@ -317,7 +317,7 @@ def run_worker_loop(
             if pool is not None and hasattr(pool, "disconnect"):
                 try:
                     pool.disconnect()
-                except Exception:
-                    pass
+                except Exception as pool_exc:
+                    logger.debug("Redis pool disconnect skipped: %s", pool_exc)
             if retry_delay_s > 0:
                 time.sleep(retry_delay_s)

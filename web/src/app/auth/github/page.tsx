@@ -7,8 +7,11 @@ export default function GitHubCallbackPage() {
   useEffect(() => {
     const hashParams = new URLSearchParams((window.location.hash || "").replace(/^#/, ""));
     const searchParams = new URLSearchParams(window.location.search || "");
-    const token = hashParams.get("token")?.trim() || "";
-    const error = searchParams.get("oauth_error")?.trim() || "";
+    const rawToken = hashParams.get("token")?.trim() || "";
+    const token = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(rawToken) ? rawToken : "";
+    const error =
+      searchParams.get("oauth_error")?.trim() ||
+      (rawToken && !token ? "Invalid session token format received from GitHub sign-in." : "");
 
     const msg = token
       ? { type: "preflight:github-auth", token }

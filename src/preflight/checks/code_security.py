@@ -39,7 +39,9 @@ JS_SECURITY_RULES: list[tuple[str, str, Severity, re.Pattern[str], str]] = [
         "JS-SQL-INTERPOLATION",
         "Potential SQL Injection via Template Interpolation",
         Severity.CRITICAL,
-        re.compile(r"""(?i)(?:SELECT|INSERT|UPDATE|DELETE)\b[^;\n`]*\$\{[^}]+\}"""),
+        re.compile(
+            r"""(?i)(?:SELECT\s+(?:\*|[\w.,\s]+?)\s+FROM\s+[A-Za-z0-9_`"]+\s+(?:WHERE|JOIN|ORDER|GROUP|LIMIT)|INSERT\s+INTO\s+[A-Za-z0-9_`"]+|UPDATE\s+[A-Za-z0-9_`"]+\s+SET\b|DELETE\s+FROM\s+[A-Za-z0-9_`"]+)[^;\n`]*\$\{[^}]+\}"""
+        ),
         "Use parameterized queries / prepared statements instead of interpolating variables into SQL strings.",
     ),
     (

@@ -156,8 +156,6 @@ export interface AuthMeResponse {
   auth_required: boolean;
   github_oauth_enabled: boolean;
   billing_mode?: string;
-  stripe_enabled?: boolean;
-  razorpay_enabled?: boolean;
 }
 
 export interface CheckoutSessionResponse {

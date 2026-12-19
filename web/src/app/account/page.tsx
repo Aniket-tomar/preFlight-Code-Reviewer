@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowUpRight, Check, CreditCard, GitBranch, Lock, ShieldCheck, Sparkles, Unlock } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check, GitBranch, Lock, ShieldCheck, Sparkles, Unlock } from "lucide-react";
 import { AuthBar } from "@/components/AuthBar";
 import { LoginModal } from "@/components/LoginModal";
 import { PreflightLogo } from "@/components/PreflightLogo";
@@ -45,7 +45,7 @@ export default function AccountPage() {
     void loadAccount();
   }
 
-  async function handleUpgrade(provider: "razorpay" | "stripe" | "sandbox") {
+  async function handleUpgrade(provider: "sandbox") {
     setError("");
     setNotice("");
     setUpgrading(provider);
@@ -301,7 +301,7 @@ export default function AccountPage() {
               <span className="font-mono text-sm text-emerald-400">
                 {isPro
                   ? "ACTIVE"
-                  : auth?.razorpay_enabled || auth?.stripe_enabled || auth?.billing_mode === "sandbox"
+                  : auth?.billing_mode === "sandbox"
                   ? "₹999 / mo"
                   : "COMING SOON"}
               </span>
@@ -315,29 +315,7 @@ export default function AccountPage() {
 
             {!isPro && (
               <div className="flex flex-wrap gap-2.5 pt-2">
-                {auth?.razorpay_enabled && (
-                  <button
-                    type="button"
-                    disabled={!user || upgrading !== null}
-                    onClick={() => void handleUpgrade("razorpay")}
-                    className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-5 text-xs font-medium text-black hover:bg-zinc-200 disabled:opacity-50"
-                  >
-                    <CreditCard className="h-3.5 w-3.5" />
-                    <span>{upgrading === "razorpay" ? "Opening Razorpay..." : "Upgrade via Razorpay"}</span>
-                  </button>
-                )}
-                {auth?.stripe_enabled && (
-                  <button
-                    type="button"
-                    disabled={!user || upgrading !== null}
-                    onClick={() => void handleUpgrade("stripe")}
-                    className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-5 text-xs font-medium text-black hover:bg-zinc-200 disabled:opacity-50"
-                  >
-                    <CreditCard className="h-3.5 w-3.5" />
-                    <span>{upgrading === "stripe" ? "Opening Stripe..." : "Upgrade via Stripe"}</span>
-                  </button>
-                )}
-                {auth?.billing_mode === "sandbox" && (
+                {auth?.billing_mode === "sandbox" ? (
                   <button
                     type="button"
                     disabled={!user || upgrading !== null}
@@ -346,8 +324,7 @@ export default function AccountPage() {
                   >
                     <span>{upgrading === "sandbox" ? "Upgrading..." : "Instant Sandbox Pro Upgrade"}</span>
                   </button>
-                )}
-                {!auth?.razorpay_enabled && !auth?.stripe_enabled && auth?.billing_mode !== "sandbox" && (
+                ) : (
                   <div className="space-y-2">
                     <button
                       type="button"

@@ -27,8 +27,6 @@ from preflight.billing import (
     BillingProvider,
     CheckoutSessionResponse,
     create_checkout_session,
-    process_razorpay_webhook,
-    process_stripe_webhook,
     resolve_billing_state,
 )
 from preflight.db import is_postgres_url, resolve_database_url
@@ -1201,30 +1199,6 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
         try:
             return create_checkout_session(user, req.provider, frontend_url, auth_store)
         except RuntimeError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except httpx.HTTPError as exc:
-            raise HTTPException(status_code=502, detail=f"Billing provider request failed: {exc}") from exc
-
-    @app.post("/api/billing/webhook/stripe")
-    async def stripe_webhook(
-        request: Request,
-        stripe_signature: str = Header(default="", alias="Stripe-Signature"),
-    ) -> dict[str, str]:
-        raw = await request.body()
-        try:
-            return process_stripe_webhook(raw, stripe_signature, auth_store)
-        except PermissionError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post("/api/billing/webhook/razorpay")
-    async def razorpay_webhook(
-        request: Request,
-        razorpay_signature: str = Header(default="", alias="X-Razorpay-Signature"),
-    ) -> dict[str, str]:
-        raw = await request.body()
-        try:
-            return process_razorpay_webhook(raw, razorpay_signature, auth_store)
-        except PermissionError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # --- Phase 4: GitHub PR Webhook Bot ---

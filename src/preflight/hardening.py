@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import re
 import socket
@@ -10,6 +11,8 @@ import threading
 import time
 from collections import deque
 from urllib.parse import urlparse
+
+logger = logging.getLogger("preflight.hardening")
 
 _ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _BLOCKED_METADATA_HOSTS = {
@@ -102,8 +105,8 @@ def build_rate_limiter(max_requests: int, window_seconds: int = 60, prefix: str 
 
             client = redis.Redis.from_url(redis_url, decode_responses=True, socket_connect_timeout=2)
             return RedisSlidingWindowRateLimiter(client, max_requests=max_requests, window_seconds=window_seconds, prefix=prefix)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Redis rate limiter initialization failed, using in-memory limiter: %s", exc)
     return SlidingWindowRateLimiter(max_requests=max_requests, window_seconds=window_seconds)
 
 

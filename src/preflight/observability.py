@@ -161,12 +161,13 @@ def init_sentry(dsn: str | None = None, environment: str | None = None) -> bool:
         traces_rate = 0.1
 
     integrations: list[Any] = []
+    obs_logger = logging.getLogger("preflight.observability")
     try:
         from sentry_sdk.integrations.fastapi import FastApiIntegration
 
         integrations.append(FastApiIntegration())
-    except Exception:
-        pass
+    except Exception as exc:
+        obs_logger.debug("Sentry FastAPI integration unavailable: %s", exc)
 
     sentry_sdk.init(
         dsn=resolved_dsn,
@@ -196,11 +197,12 @@ def capture_exception(exc: BaseException, context: dict[str, Any] | None = None)
     safe_ctx = redact_mapping(context or {})
     with _SENTRY_LOCK:
         hooks = list(_SENTRY_HOOKS)
+    obs_logger = logging.getLogger("preflight.observability")
     for hook in hooks:
         try:
             hook(exc, safe_ctx)
-        except Exception:
-            pass
+        except Exception as hook_exc:
+            obs_logger.debug("Sentry hook failed: %s", hook_exc)
 
     if _SENTRY_INITIALIZED:
         try:
@@ -210,14 +212,15 @@ def capture_exception(exc: BaseException, context: dict[str, Any] | None = None)
                 for k, v in safe_ctx.items():
                     scope.set_extra(str(k), v)
                 sentry_sdk.capture_exception(exc)
-        except Exception:
-            pass
+        except Exception as sentry_exc:
+            obs_logger.debug("Sentry capture_exception failed: %s", sentry_exc)
 
 
 def capture_message(message: str, level: str = "warning", context: dict[str, Any] | None = None) -> None:
     safe_msg = redact_sensitive_text(message)
     safe_ctx = redact_mapping(context or {})
     if _SENTRY_INITIALIZED:
+        obs_logger = logging.getLogger("preflight.observability")
         try:
             import sentry_sdk
 
@@ -225,8 +228,8 @@ def capture_message(message: str, level: str = "warning", context: dict[str, Any
                 for k, v in safe_ctx.items():
                     scope.set_extra(str(k), v)
                 sentry_sdk.capture_message(safe_msg, level=level)
-        except Exception:
-            pass
+        except Exception as sentry_exc:
+            obs_logger.debug("Sentry capture_message failed: %s", sentry_exc)
 
 
 class MetricsRegistry:

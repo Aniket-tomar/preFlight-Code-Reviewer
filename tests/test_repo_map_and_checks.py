@@ -115,3 +115,37 @@ def test_clean_repo_scores_ready(tmp_path: Path) -> None:
     assert report.repo_map.production_signals.has_dockerfile
     assert report.repo_map.production_signals.has_health_endpoint
     assert report.repo_map.production_signals.has_tests
+
+
+def test_ui_copy_and_env_fallback_do_not_false_positive(tmp_path: Path) -> None:
+    (tmp_path / "ui.tsx").write_text(
+        "export const label = (n: number) => `Select from ${n} repositories`;\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "sqli.ts").write_text(
+        "export const q = (id: string) => `SELECT * FROM users WHERE id = ${id}`;\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "notifier.py").write_text(
+        "import os\n"
+        "def send_alert(webhook_url: str) -> str:\n"
+        "    return os.environ.get('API_BASE') or 'http://localhost:8000'\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        "import os, sqlite3\n"
+        "def connect():\n"
+        "    dsn = os.environ.get('DATABASE_URL', '')\n"
+        "    if dsn.startswith('postgres'):\n"
+        "        return dsn\n"
+        "    return sqlite3.connect('local.db')\n",
+        encoding="utf-8",
+    )
+
+    report = run_scan(ScanConfig(target=str(tmp_path), llm_provider="none", run_external_tools=False))
+    by_file = {(f.file, f.rule) for f in report.findings}
+    assert ("ui.tsx", "JS-SQL-INTERPOLATION") not in by_file
+    assert ("sqli.ts", "JS-SQL-INTERPOLATION") in by_file
+    assert ("notifier.py", "SEC-WEBHOOK-NO-SIGNATURE") not in by_file
+    assert ("notifier.py", "CFG-HARDCODED-LOCALHOST") not in by_file
+    assert ("db.py", "CFG-SQLITE-PROD") not in by_file

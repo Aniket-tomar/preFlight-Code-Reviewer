@@ -24,7 +24,7 @@ export function AuthBar({
   if (auth?.user) {
     const isGuest = !!auth.user.is_guest || auth.user.plan === "guest";
     const isPro = (auth.usage?.plan ?? auth.user.plan) === "pro";
-    const proReady = !!auth.stripe_enabled || !!auth.razorpay_enabled || auth.billing_mode === "sandbox";
+    const proReady = auth.billing_mode === "sandbox";
     const label = auth.user.github_login
       ? `@${auth.user.github_login}`
       : isGuest

@@ -379,7 +379,7 @@ export function ScanForm({
                           {ghLoading
                             ? "Loading your GitHub repositories"
                             : visibleGhRepos.length > 0
-                            ? `Select from ${visibleGhRepos.length} repositories`
+                            ? `Choose from ${visibleGhRepos.length} repositories`
                             : "No GitHub repositories found"}
                         </option>
                         {visibleGhRepos.map((repo) => (

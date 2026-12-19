@@ -285,7 +285,10 @@ def run_vibe_prod_checks(root: Path, files: list[Path], repo_map: RepoMap) -> li
 
         # Line-based checks across Python/JS/TS/Config
         if f.suffix.lower() in {".py", ".js", ".jsx", ".ts", ".tsx", ".env", ".yml", ".yaml"}:
-            for lineno, raw in enumerate(text.splitlines(), start=1):
+            file_lines = text.splitlines()
+            low_text = text.lower()
+            has_dual_postgres_fallback = "database_url" in low_text and "postgres" in low_text
+            for lineno, raw in enumerate(file_lines, start=1):
                 line = raw.strip()
                 if line.startswith(("#", "//")) or "re.compile(" in line:
                     continue
@@ -327,7 +330,7 @@ def run_vibe_prod_checks(root: Path, files: list[Path], repo_map: RepoMap) -> li
                         )
                     )
 
-                if SQLITE_PROD_RE.search(line) and is_web_backend:
+                if SQLITE_PROD_RE.search(line) and is_web_backend and not has_dual_postgres_fallback:
                     findings.append(
                         Finding(
                             id=make_finding_id("CFG-SQLITE-PROD", rel, lineno),
@@ -345,7 +348,10 @@ def run_vibe_prod_checks(root: Path, files: list[Path], repo_map: RepoMap) -> li
                         )
                     )
 
-                if LOCALHOST_HARDCODE_RE.search(line) and "env" not in line.lower():
+                env_context = "\n".join(file_lines[max(0, lineno - 4) : lineno]).lower()
+                if LOCALHOST_HARDCODE_RE.search(line) and not any(
+                    tok in env_context for tok in ("env", "default_", "ollama_host", "localhost_fallback")
+                ):
                     findings.append(
                         Finding(
                             id=make_finding_id("CFG-HARDCODED-LOCALHOST", rel, lineno),

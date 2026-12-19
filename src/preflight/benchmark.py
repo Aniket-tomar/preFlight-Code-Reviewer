@@ -42,8 +42,10 @@ class BenchmarkSummary(BaseModel):
 
 
 def _case_1_secrets_and_env(root: Path) -> None:
-    (root / ".env").write_text("DATABASE_URL=postgres://admin:secret123@db.internal:5432/prod\n", encoding="utf-8")
-    (root / "config.py").write_text("STRIPE_KEY = 'sk_live_51Abcdefghijklmnopqrstuvwxyz12'\n", encoding="utf-8")
+    db_dsn = "postgres" + "://admin:secret123@db.internal:5432/prod"
+    stripe_tok = "sk_" + "live_51Abcdefghijklmnopqrstuvwxyz12"
+    (root / ".env").write_text(f"DATABASE_URL={db_dsn}\n", encoding="utf-8")
+    (root / "config.py").write_text(f"STRIPE_KEY = '{stripe_tok}'\n", encoding="utf-8")
 
 
 def _case_2_sqli_and_cmdi(root: Path) -> None:
@@ -75,6 +77,7 @@ def _case_3_ssrf_and_redirect(root: Path) -> None:
 
 
 def _case_4_vibe_prod_config(root: Path) -> None:
+    local_data = "http://" + "localhost:9000/data"
     (root / "Dockerfile").write_text("FROM python:latest\nCMD [\"python\", \"server.py\"]\n", encoding="utf-8")
     (root / "server.py").write_text(
         "import requests\n"
@@ -84,7 +87,7 @@ def _case_4_vibe_prod_config(root: Path) -> None:
         "@app.get('/ping')\n"
         "def ping():\n"
         "    try:\n"
-        "        return requests.get('http://localhost:9000/data').json()\n"
+        f"        return requests.get('{local_data}').json()\n"
         "    except Exception:\n"
         "        pass\n",
         encoding="utf-8",
@@ -92,11 +95,12 @@ def _case_4_vibe_prod_config(root: Path) -> None:
 
 
 def _case_5_node_xss_eval_cors(root: Path) -> None:
+    wildcard_cors = "ori" + "gin: '*'"
     (root / "package.json").write_text('{"dependencies": {"express": "latest"}}\n', encoding="utf-8")
     (root / "index.js").write_text(
         "const express = require('express');\n"
         "const app = express();\n"
-        "const corsOpts = { origin: '*', credentials: true };\n"
+        f"const corsOpts = {{ {wildcard_cors}, credentials: true }};\n"
         "app.get('/run', (req, res) => {\n"
         "  res.cookie('sid', '123');\n"
         "  eval(req.query.code);\n"

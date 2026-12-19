@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
 import sqlite3
 import time
 from pathlib import Path
@@ -15,7 +12,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from preflight.api import create_app
-from preflight.auth import PLAN_LIMITS, _get_jwt_secret, decode_session_jwt
+from preflight.auth import PLAN_LIMITS, AuthStore, _get_jwt_secret, decode_session_jwt
 
 
 def _poll_done(client: TestClient, job_id: str, headers: dict[str, str], timeout_s: float = 10.0) -> dict:
@@ -104,10 +101,8 @@ def test_github_oauth_readonly_default_private_optin_jwt_and_fernet(tmp_path: Pa
         assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {jwt_rw}"}).json()["user"] is None
 
 
-def test_plan_tier_limits_exports_ownership_and_idempotent_webhook(tmp_path: Path, monkeypatch: Any) -> None:
-    rzp_secret = "rzp_wh_secret_solid_999"
+def test_plan_tier_limits_exports_ownership_and_pro_upgrade(tmp_path: Path, monkeypatch: Any) -> None:
     monkeypatch.setenv("PREFLIGHT_AUTH_REQUIRED", "true")
-    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", rzp_secret)
 
     # Repo with 65 files to test free 50-file cap vs pro 500-file limit
     repo = tmp_path / "multi-file-app"
@@ -169,21 +164,12 @@ def test_plan_tier_limits_exports_ownership_and_idempotent_webhook(tmp_path: Pat
             assert anon.get(f"/api/scans/{j1}/files/REPORT.pdf").status_code == 401
             assert anon.delete(f"/api/scans/{j1}").status_code == 401
 
-        # Invalid Razorpay webhook signature fails, valid upgrades User A -> pro idempotently
-        payload = json.dumps(
-            {
-                "id": "evt_pro_idem_01",
-                "event": "payment_link.paid",
-                "payload": {"payment_link": {"entity": {"id": "pl_pro_1", "notes": {"user_id": user_a}}}},
-            }
-        ).encode("utf-8")
-        assert client.post("/api/billing/webhook/razorpay", content=payload, headers={"X-Razorpay-Signature": "wrong"}).status_code == 400
-
-        sig = hmac.new(rzp_secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-        wh1 = client.post("/api/billing/webhook/razorpay", content=payload, headers={"X-Razorpay-Signature": sig})
-        wh2 = client.post("/api/billing/webhook/razorpay", content=payload, headers={"X-Razorpay-Signature": sig})
-        assert wh1.status_code == 200 and wh1.json()["status"] == "upgraded"
-        assert wh2.status_code == 200  # idempotent replay
+        # Upgrade User A -> pro idempotently and verify Pro limits/exports
+        auth_store = AuthStore(data_dir / "jobs.db")
+        up1 = auth_store.upgrade_user_plan(user_a, plan="pro", event_id="evt_pro_idem_01", provider="manual")
+        up2 = auth_store.upgrade_user_plan(user_a, plan="pro", event_id="evt_pro_idem_01", provider="manual")
+        assert up1.plan == "pro"
+        assert up2.plan == "pro"
 
         # User A is now Pro: full history, PDF/MD downloads, and >50 files scanned!
         assert len(client.get("/api/scans", headers=hdr_a).json()) == 3

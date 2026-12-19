@@ -25,6 +25,40 @@ class CheckoutSessionResponse(BaseModel):
     message: str = ""
 
 
+def resolve_billing_state() -> dict[str, bool | str]:
+    """Return effective billing mode and enabled gateways.
+
+    Sandbox instant upgrades are blocked in production and require explicit
+    `PREFLIGHT_BILLING_MODE=sandbox` in non-production environments.
+    """
+    env = os.environ.get("PREFLIGHT_ENV", "").strip().lower()
+    is_prod = env in {"prod", "production"}
+    raw_mode = os.environ.get("PREFLIGHT_BILLING_MODE", "coming_soon").strip().lower() or "coming_soon"
+    stripe_enabled = bool(
+        os.environ.get("STRIPE_SECRET_KEY", "").strip()
+        and os.environ.get("STRIPE_PRO_PRICE_ID", "").strip()
+    )
+    razorpay_enabled = bool(
+        os.environ.get("RAZORPAY_KEY_ID", "").strip()
+        and os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
+    )
+    if raw_mode == "disabled":
+        effective_mode = "coming_soon"
+        stripe_enabled = False
+        razorpay_enabled = False
+    elif raw_mode == "sandbox" and not is_prod:
+        effective_mode = "sandbox"
+    elif stripe_enabled or razorpay_enabled:
+        effective_mode = "live"
+    else:
+        effective_mode = "coming_soon"
+    return {
+        "billing_mode": effective_mode,
+        "stripe_enabled": stripe_enabled,
+        "razorpay_enabled": razorpay_enabled,
+    }
+
+
 def verify_stripe_signature(
     payload: bytes,
     sig_header: str,
@@ -84,8 +118,9 @@ def create_checkout_session(
         )
 
     base = frontend_url.rstrip("/")
+    state = resolve_billing_state()
 
-    if provider == "stripe":
+    if provider == "stripe" and state["stripe_enabled"]:
         secret_key = os.environ.get("STRIPE_SECRET_KEY", "").strip()
         price_id = os.environ.get("STRIPE_PRO_PRICE_ID", "").strip()
         if secret_key and price_id:
@@ -117,7 +152,7 @@ def create_checkout_session(
                 if owns:
                     client.close()
 
-    if provider == "razorpay":
+    if provider == "razorpay" and state["razorpay_enabled"]:
         key_id = os.environ.get("RAZORPAY_KEY_ID", "").strip()
         key_secret = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
         amount_paise = int(os.environ.get("RAZORPAY_PRO_AMOUNT_PAISE", "99900"))
@@ -150,8 +185,7 @@ def create_checkout_session(
                 if owns:
                     client.close()
 
-    billing_mode = os.environ.get("PREFLIGHT_BILLING_MODE", "sandbox").strip().lower()
-    if provider == "sandbox" or billing_mode == "sandbox":
+    if state["billing_mode"] == "sandbox":
         auth_store.upgrade_user_plan(user.user_id, plan="pro", provider="sandbox")
         pro_limits = PLAN_LIMITS["pro"]
         return CheckoutSessionResponse(
@@ -161,9 +195,7 @@ def create_checkout_session(
             message=f"Sandbox upgrade complete: Pro plan active ({pro_limits['scans_per_month']} scans/mo, {pro_limits['max_files']} files).",
         )
 
-    raise RuntimeError(
-        f"Billing provider `{provider}` is not configured. Set Stripe or Razorpay env keys, or enable PREFLIGHT_BILLING_MODE=sandbox."
-    )
+    raise RuntimeError("Pro plan upgrades are coming soon — payment gateway is not configured yet.")
 
 
 def process_stripe_webhook(

@@ -163,6 +163,24 @@ def test_stripe_and_razorpay_hmac_verification_and_upgrade(tmp_path: Path, monke
         assert chk.status_code == 200
         assert chk.json()["upgraded_plan"] == "pro"
 
+        # Sandbox upgrades must be blocked in production even if PREFLIGHT_BILLING_MODE=sandbox
+        monkeypatch.setenv("PREFLIGHT_ENV", "production")
+        me_prod = client.get("/api/auth/me", headers=h3).json()
+        assert me_prod["billing_mode"] == "coming_soon"
+
+        reg4 = client.post("/api/auth/register", json={"email": "prod@example.com", "password": "password123"})
+        h4 = {"Authorization": f"Bearer {reg4.json()['token']}"}
+        blocked_prod = client.post("/api/billing/checkout", headers=h4, json={"provider": "sandbox"})
+        assert blocked_prod.status_code == 400
+        assert "coming soon" in blocked_prod.json()["detail"].lower()
+
+        # Default unset mode without payment keys also reports coming_soon and blocks sandbox checkout
+        monkeypatch.delenv("PREFLIGHT_ENV", raising=False)
+        monkeypatch.delenv("PREFLIGHT_BILLING_MODE", raising=False)
+        me_default = client.get("/api/auth/me", headers=h4).json()
+        assert me_default["billing_mode"] == "coming_soon"
+        assert client.post("/api/billing/checkout", headers=h4, json={"provider": "sandbox"}).status_code == 400
+
 
 def test_api_pdf_download_endpoint(tmp_path: Path) -> None:
     repo = tmp_path / "pdf-proj"

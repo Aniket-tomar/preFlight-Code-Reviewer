@@ -24,6 +24,7 @@ export function AuthBar({
   if (auth?.user) {
     const isGuest = !!auth.user.is_guest || auth.user.plan === "guest";
     const isPro = (auth.usage?.plan ?? auth.user.plan) === "pro";
+    const proReady = !!auth.stripe_enabled || !!auth.razorpay_enabled || auth.billing_mode === "sandbox";
     const label = auth.user.github_login
       ? `@${auth.user.github_login}`
       : isGuest
@@ -55,10 +56,16 @@ export function AuthBar({
         {!isPro && (
           <Link
             href="/account"
+            title={proReady ? "Upgrade to Pro" : "Go Pro — Coming soon"}
             className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-[#0a0a0c] px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
           >
             <Sparkles className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.5} />
             <span>Go Pro</span>
+            {!proReady && (
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-normal text-zinc-400">
+                Soon
+              </span>
+            )}
           </Link>
         )}
 

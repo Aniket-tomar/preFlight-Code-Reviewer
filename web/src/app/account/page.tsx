@@ -299,7 +299,11 @@ export default function AccountPage() {
                 <h2 className="text-lg font-medium text-white">Pro Tier</h2>
               </div>
               <span className="font-mono text-sm text-emerald-400">
-                {isPro ? "ACTIVE" : "₹999 / mo"}
+                {isPro
+                  ? "ACTIVE"
+                  : auth?.razorpay_enabled || auth?.stripe_enabled || auth?.billing_mode === "sandbox"
+                  ? "₹999 / mo"
+                  : "COMING SOON"}
               </span>
             </div>
             <ul className="space-y-2 text-xs text-zinc-300">
@@ -344,13 +348,19 @@ export default function AccountPage() {
                   </button>
                 )}
                 {!auth?.razorpay_enabled && !auth?.stripe_enabled && auth?.billing_mode !== "sandbox" && (
-                  <button
-                    type="button"
-                    disabled
-                    className="inline-flex h-10 items-center rounded-full border border-white/15 px-4 text-xs text-zinc-500 opacity-70"
-                  >
-                    Pro upgrades are not available yet
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex h-10 items-center gap-2 rounded-full border border-white/15 bg-white/[0.03] px-5 text-xs font-medium text-zinc-300 opacity-80"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Go Pro — Coming soon</span>
+                    </button>
+                    <p className="text-[11px] text-zinc-500">
+                      Pro billing will be enabled once payment gateway integration is added.
+                    </p>
+                  </div>
                 )}
               </div>
             )}

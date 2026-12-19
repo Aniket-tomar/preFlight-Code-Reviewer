@@ -119,7 +119,7 @@ docker compose up --build -d
 | `SENTRY_TRACES_SAMPLE_RATE` | No | `0.1` | Sentry performance trace sample rate (`0.0`–`1.0`) |
 | `GEMINI_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` | No | Empty | Optional server-side LLM provider keys |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` / `GITHUB_WEBHOOK_SECRET` | No | Empty | GitHub OAuth & PR webhook secrets |
-| `PREFLIGHT_BILLING_MODE` / `STRIPE_*` / `RAZORPAY_*` / `PREFLIGHT_ADMIN_KEY` | No | `sandbox` | Billing & owner admin configuration |
+| `PREFLIGHT_BILLING_MODE` / `STRIPE_*` / `RAZORPAY_*` / `PREFLIGHT_ADMIN_KEY` | No | `coming_soon` | Billing mode (`coming_soon`, `live`, or non-prod `sandbox`), payment keys, and admin key |
 
 ### GitHub OAuth Setup
 - Register a GitHub OAuth App with **Authorization callback URL** set to `https://<api-domain>/api/auth/github/callback`.

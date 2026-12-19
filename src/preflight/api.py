@@ -29,6 +29,7 @@ from preflight.billing import (
     create_checkout_session,
     process_razorpay_webhook,
     process_stripe_webhook,
+    resolve_billing_state,
 )
 from preflight.db import is_postgres_url, resolve_database_url
 from preflight.diff import ScanDiff, compare_scans, generate_github_workflow
@@ -565,14 +566,13 @@ def create_app(data_dir: Path | None = None, redis_url: str | None = None) -> Fa
     ) -> dict:
         user = _current_user(authorization, session_cookie)
         gh_enabled = bool(os.environ.get("GITHUB_CLIENT_ID") and os.environ.get("GITHUB_CLIENT_SECRET"))
+        billing_state = resolve_billing_state()
         return {
             "user": user.model_dump(mode="json") if user else None,
             "usage": auth_store.get_usage(user).model_dump(mode="json") if user else None,
             "auth_required": _is_auth_required(),
             "github_oauth_enabled": gh_enabled,
-            "billing_mode": os.environ.get("PREFLIGHT_BILLING_MODE", "sandbox"),
-            "stripe_enabled": bool(os.environ.get("STRIPE_SECRET_KEY") and os.environ.get("STRIPE_PRO_PRICE_ID")),
-            "razorpay_enabled": bool(os.environ.get("RAZORPAY_KEY_ID") and os.environ.get("RAZORPAY_KEY_SECRET")),
+            **billing_state,
             "plans": PLAN_LIMITS,
         }
 
